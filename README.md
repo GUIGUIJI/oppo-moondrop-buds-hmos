@@ -1,6 +1,16 @@
-# 音频管家（Audio Manager）
+# 音频管家 · OPPO Enco / 一加 / 水月雨耳机控制（HarmonyOS）
 
-HarmonyOS（API 26）蓝牙耳机管理应用，支持 OPPO / 一加 / realme / DIZO 系列与水月雨（MOONDROP）GAIA 协议耳机的电量读取、功能控制与桌面服务卡片。
+HarmonyOS（API 26）蓝牙耳机管理应用，面向 **OPPO Enco** 系列（Enco Air4 Pro、Enco X / X2 / X3、Enco Air / Free 系列）、一加 Buds、realme / DIZO 与水月雨 MOONDROP PILL（GAIA over BLE）耳机，提供电量显示、降噪/通透、EQ 调音、游戏模式等控制与桌面服务卡片。
+
+> 关键词 / Keywords：OPPO Enco、OPPO Enco Air4 Pro、OPPO Enco X、OnePlus Buds、realme Buds、MOONDROP PILL、水月雨耳机、HarmonyOS、鸿蒙、ArkTS、蓝牙耳机、ANC 降噪、电量、桌面卡片、OPOv1、GAIA BLE
+
+## 支持设备
+
+- **OPPO Enco 系列**：Enco Air4 Pro、Enco Air3 Pro、Enco Air5 Pro、Enco X / X2 / X3、Enco Air / Enco Free 等（OPOv1 / SPP）
+- **一加 / realme / DIZO**：OnePlus Buds Pro 系列、Buds 3 / 4、realme Buds Air / T 系列等
+- **水月雨 MOONDROP**：PILL 音乐胶囊、空间旅行等（Qualcomm GAIA V3 over BLE）
+
+支持情况以实际协议回包为准；不同型号可用功能不同，可在应用内「功能开关」逐项开启或关闭。
 
 ## 功能
 
