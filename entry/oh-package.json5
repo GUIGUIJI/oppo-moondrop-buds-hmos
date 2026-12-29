@@ -1,0 +1,9 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "SPP battery query module",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {}
+}

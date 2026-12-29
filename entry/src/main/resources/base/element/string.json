@@ -1,0 +1,36 @@
+{
+  "string": [
+    {
+      "name": "app_version",
+      "value": "1.0.0"
+    },
+    {
+      "name": "module_desc",
+      "value": "音频管家 - 耳机电量与控制"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "音频管家 - 耳机电量与控制"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "音频管家"
+    },
+    {
+      "name": "bt_reason",
+      "value": "用于扫描并连接 OPPO、水月雨等蓝牙耳机，读取电量并调节降噪等功能"
+    },
+    {
+      "name": "loc_reason",
+      "value": "扫描附近蓝牙设备需要位置权限"
+    },
+    {
+      "name": "widget_name",
+      "value": "设备电量"
+    },
+    {
+      "name": "widget_desc",
+      "value": "桌面实时查看耳机电量，点击连接并刷新"
+    }
+  ]
+}

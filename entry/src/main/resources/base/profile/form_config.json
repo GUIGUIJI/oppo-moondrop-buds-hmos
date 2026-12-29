@@ -1,0 +1,24 @@
+{
+  "forms": [
+    {
+      "name": "BatteryWidget",
+      "displayName": "$string:widget_name",
+      "description": "$string:widget_desc",
+      "src": "./ets/widget/BatteryCard.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 720,
+        "autoDesignWidth": true
+      },
+      "colorMode": "auto",
+      "isDefault": true,
+      "updateEnabled": true,
+      "scheduledUpdateTime": "10:00",
+      "updateDuration": 1,
+      "defaultDimension": "2*4",
+      "supportDimensions": [
+        "2*4"
+      ]
+    }
+  ]
+}

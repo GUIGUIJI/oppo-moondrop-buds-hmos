@@ -1,0 +1,39 @@
+# HarmonyOS / DevEco 本地与构建产物
+local.properties
+.hvigor/
+build/
+entry/build/
+oh_modules/
+node_modules/
+.hap/
+*.hap
+*.app
+*.hap.info
+*.zip
+
+# 构建日志与调试截图
+build_*.log
+*.log
+anc_logs_zoom*.png
+batt_logs_*.png
+error_zoom.png
+
+# 本地归档（历史 HAP / 日志 / 截图）
+archive/
+
+# 签名材料（切勿提交）
+*.p12
+*.cer
+*.p7b
+*.keystore
+*.jks
+
+# 本地辅助目录
+.workbuddy/
+.backup-pregeometry/
+
+# IDE / 系统文件
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
