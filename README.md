@@ -25,7 +25,14 @@ hvigorw --no-daemon --mode module -p product=default -p module=entry@default ass
 
 ## 安装包下载
 
-> 待补充：Release 页面或网盘链接占位（_release/v1.0.0/）
+| 版本 | 类型 | 签名 | 下载 |
+| :--- | :--- | :--- | :--- |
+| v1.0.0（versionCode 1000451） | HAP（HarmonyOS API 26） | 未签名，自用覆盖安装 | [Releases](https://github.com/GUIGUIJI/oppo-moondrop-buds-hmos/releases/tag/v1.0.0) |
+
+> 将上方链接替换为 Release 实际地址即可；如需补充网盘链接，可在下面追加：
+> - 备用下载：`<在此粘贴网盘链接>`
+>
+> 安装方式：下载 `.hap` 后通过 DevEco Studio 或 `hdc install` 安装到真机；未签名包无法直接上架应用市场，仅自用覆盖安装。
 
 ## 已知限制
 
