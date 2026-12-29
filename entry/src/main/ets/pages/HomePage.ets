@@ -63,6 +63,16 @@ struct HomePage {
   @State compatExpanded: boolean = false;   // 关于页「适配清单」折叠态
   @State artworkKeyInput: string = '';      // 本地配置的官方素材密钥（不写入源码）
   private longPressHandled: boolean = false; // 长按移除后拦截随后的 onClick
+  private ossProjects: OssProject[] = [
+    { name: 'MiuixMoondrop', desc: '水月雨 GAIA over BLE 协议参考（huime180/MiuixMoondrop）' },
+    { name: 'FxxkMoondrop', desc: '水月雨 9ECA 服务与 A5 帧协议情报（bqj6666/FxxkMoondrop）' },
+    { name: 'oneplus-buds-web', desc: 'OPPO 耳机协议分析参考（HXHGTS/oneplus-buds-web）' },
+    { name: 'QuickBuds', desc: 'OPPO/一加/realme 型号表与协议资料（spizganed/QuickBuds）' },
+    { name: 'OppoPodsManager', desc: 'OPOv1 帧格式与命令表参考（Zhaoyi-ya/OppoPodsManager）' },
+    { name: 'EncoDeck', desc: '降噪掩码帧与型号配置参考（TIANLI0/EncoDeck）' },
+    { name: 'BudsDesk', desc: '降噪掩码实测参考（shashank99928/BudsDesk）' },
+    { name: 'OppoPods', desc: '官方产品图资源接口参考（Leaf-tk/OppoPods）' }
+  ];
   @State selectedBlur: number[] = [2];     // SegmentButton 光感选中索引（@Link）
   @State selectedTheme: number[] = [1];    // SegmentButton 主题选中索引（@Link）
   private themeButtons: ItemRestriction<SegmentButtonTextItem> = [{ text: '浅色' }, { text: '深色' }];
@@ -1210,16 +1220,13 @@ struct HomePage {
             Text('本应用的实现参考了以下开源项目，在此致谢：')
               .fontSize(12).fontColor(this.cardSub()).width('100%').margin({ top: 8, bottom: 12 })
             Column({ space: 12 }) {
-              Column() {
-                Text('MiuixMoondrop').fontSize(13).fontWeight(FontWeight.Medium).fontColor('#0A84FF')
-                Text('水月雨耳机 GAIA over BLE 协议参考（GitHub: huime180/MiuixMoondrop）')
-                  .fontSize(11).fontColor(this.cardSub()).margin({ top: 3 }).lineHeight(17)
-              }.width('100%').alignItems(HorizontalAlign.Start)
-              Column() {
-                Text('oneplus-buds-web').fontSize(13).fontWeight(FontWeight.Medium).fontColor('#0A84FF')
-                Text('OPPO 耳机协议分析参考（GitHub: HXHGTS/oneplus-buds-web）')
-                  .fontSize(11).fontColor(this.cardSub()).margin({ top: 3 }).lineHeight(17)
-              }.width('100%').alignItems(HorizontalAlign.Start)
+              ForEach(this.ossProjects, (item: OssProject) => {
+                Column() {
+                  Text(item.name).fontSize(13).fontWeight(FontWeight.Medium).fontColor('#0A84FF')
+                  Text(item.desc)
+                    .fontSize(11).fontColor(this.cardSub()).margin({ top: 3 }).lineHeight(17)
+                }.width('100%').alignItems(HorizontalAlign.Start)
+              }, (item: OssProject) => item.name)
             }.width('100%').padding(12).borderRadius(14)
             .backgroundColor(glassInsetBg(this.isDarkTheme))
           }
@@ -1414,6 +1421,12 @@ struct HomePage {
     PageTransitionEnter({ type: RouteType.None, duration: 0 })
     PageTransitionExit({ type: RouteType.None, duration: 0 })
   }
+}
+
+/** 开源致谢条目 */
+interface OssProject {
+  name: string;
+  desc: string;
 }
 
 /** 适配清单分组 */

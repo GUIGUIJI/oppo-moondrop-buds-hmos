@@ -47,11 +47,20 @@ hvigorw --no-daemon --mode module -p product=default -p module=entry@default ass
 本项目为第三方个人自用/学习项目，与 OPPO、一加、realme、水月雨等品牌无官方关联；相关商标归各自权利人所有。
 ## 协议来源与致谢
 
-本项目的 UI、HarmonyOS 适配与业务逻辑为原创实现；蓝牙连接及设备通信协议部分参考了以下开源项目的协议分析：
+本项目的 UI、HarmonyOS 适配与业务逻辑为原创实现；蓝牙连接及设备通信协议部分参考了以下开源项目的公开分析与资料：
 
-- [MiuixMoondrop](https://github.com/huime180/MiuixMoondrop)（`huime180/MiuixMoondrop`）：水月雨耳机 GAIA over BLE 协议参考
-- [oneplus-buds-web](https://github.com/HXHGTS/oneplus-buds-web)（`HXHGTS/oneplus-buds-web`）：OPPO 耳机协议分析参考
+**水月雨（MOONDROP）**
+- [MiuixMoondrop](https://github.com/huime180/MiuixMoondrop)（`huime180/MiuixMoondrop`）：GAIA over BLE `PROTOCOL.md`，Feature/命令表与增益、提示音、EQ、双设备等实现参考
+- [FxxkMoondrop](https://github.com/bqj6666/FxxkMoondrop)（`bqj6666/FxxkMoondrop`）：9ECA 私有服务与 `A5` 帧、`ADAPTATION.md` 协议情报参考
 
-以上项目版权归各自原作者所有。本项目仅参考公开的协议分析思路与通信指令格式，并在 HarmonyOS 环境下使用 ArkTS 独立实现。
+**OPPO / 一加 / realme / DIZO**
+- [oneplus-buds-web](https://github.com/HXHGTS/oneplus-buds-web)（`HXHGTS/oneplus-buds-web`）：OPOv1 协议分析与 0205 订阅握手参考
+- [QuickBuds](https://github.com/spizganed/QuickBuds)（`spizganed/QuickBuds`）：OPPO/一加/realme 型号表与协议资料参考
+- [OppoPodsManager](https://github.com/Zhaoyi-ya/OppoPodsManager)（`Zhaoyi-ya/OppoPodsManager`）：帧格式、长度编码、命令表与降噪掩码参考
+- [EncoDeck](https://github.com/TIANLI0/EncoDeck)（`TIANLI0/EncoDeck`）：降噪掩码写入帧、型号配置与公开型号表参考
+- [BudsDesk](https://github.com/shashank99928/BudsDesk)（`shashank99928/BudsDesk`）：降噪四字节掩码帧与实测状态参考
+- [OppoPods](https://github.com/Leaf-tk/OppoPods)（`Leaf-tk/OppoPods`）：`Official_Artwork_3D.md` 官方产品图资源接口参考
+
+以上项目版权归各自原作者所有，并遵循各自开源许可。本项目仅参考公开的协议分析思路与通信指令格式，并在 HarmonyOS 环境下使用 ArkTS 独立实现；未直接复用上述项目的源代码。
 
 **Topics**：`harmonyos` `hmos` `arkts` `ble` `gaia` `oppo-enco` `moondrop` `bluetooth-earbuds`
