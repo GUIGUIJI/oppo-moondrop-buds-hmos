@@ -5,6 +5,7 @@ import { fileIo, fileUri } from '@kit.CoreFileKit';
 import zlib from '@ohos.zlib';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { EarbudDevice } from './DeviceCatalog';
+import { isAllowedArtworkUrl } from './PureProto';
 import { appendAppLog } from './AppLog';
 import { loadArtworkKey, updateDeviceColor, updateDeviceImage } from './DeviceStore';
 
@@ -69,23 +70,7 @@ async function sha256Bytes(bytes: Uint8Array): Promise<string> {
 }
 
 function isAllowedImageUrl(url: string): boolean {
-  if (!url.startsWith('https://')) {
-    return false;
-  }
-  const rest: string = url.substring(8);
-  const slash: number = rest.indexOf('/');
-  let host: string = slash >= 0 ? rest.substring(0, slash) : rest;
-  const colon: number = host.indexOf(':');
-  if (colon >= 0) {
-    host = host.substring(0, colon);
-  }
-  host = host.toLowerCase();
-  for (const h of ALLOWED_HOSTS) {
-    if (host === h) {
-      return true;
-    }
-  }
-  return false;
+  return isAllowedArtworkUrl(url, ALLOWED_HOSTS);
 }
 
 /** 请求控制包地址与校验值（一次 HMAC 请求） */
@@ -131,8 +116,10 @@ async function requestControlUrl(productId: string, color: number, key: string):
 /** 下载并校验控制包，提取 res/image/img_detail.png */
 async function downloadDetailImage(ctx: common.UIAbilityContext, url: string,
   expectedSha: string, productId: string, color: number): Promise<string> {
-  const zipPath: string = ctx.filesDir + '/artwork_' + productId + '_' + color + '.zip';
-  const outDir: string = ctx.filesDir + '/artwork_' + productId + '_' + color;
+  // productId 来自设备 id，拼路径前过滤掉非十六进制字符，避免目录穿越
+  const safeId: string = productId.replace(/[^0-9a-fA-F]/g, '');
+  const zipPath: string = ctx.filesDir + '/artwork_' + safeId + '_' + color + '.zip';
+  const outDir: string = ctx.filesDir + '/artwork_' + safeId + '_' + color;
   const options: http.HttpRequestOptions = {
     method: http.RequestMethod.GET,
     expectDataType: http.HttpDataType.ARRAY_BUFFER,
@@ -163,14 +150,14 @@ async function downloadDetailImage(ctx: common.UIAbilityContext, url: string,
         fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC).fd;
       fileIo.writeSync(fd, zipBytes.buffer);
     } finally {
-      if (fd !== -1) { try { fileIo.closeSync(fd); } catch (e) {} }
+      if (fd !== -1) { try { fileIo.closeSync(fd); } catch (e) { /* 有意忽略 */ } }
     }
     await zlib.decompressFile(zipPath, outDir);
     const detail: string = outDir + '/res/image/img_detail.png';
     if (!fileIo.accessSync(detail)) {
       return '';
     }
-    const dest: string = ctx.filesDir + '/artwork_' + productId + '_' + color + '.png';
+    const dest: string = ctx.filesDir + '/artwork_' + safeId + '_' + color + '.png';
     let srcFd: number = -1;
     let dstFd: number = -1;
     try {
@@ -179,13 +166,13 @@ async function downloadDetailImage(ctx: common.UIAbilityContext, url: string,
         fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC).fd;
       fileIo.copyFileSync(srcFd, dstFd);
     } finally {
-      if (srcFd !== -1) { try { fileIo.closeSync(srcFd); } catch (e) {} }
-      if (dstFd !== -1) { try { fileIo.closeSync(dstFd); } catch (e) {} }
+      if (srcFd !== -1) { try { fileIo.closeSync(srcFd); } catch (e) { /* 有意忽略 */ } }
+      if (dstFd !== -1) { try { fileIo.closeSync(dstFd); } catch (e) { /* 有意忽略 */ } }
     }
     return new fileUri.FileUri(dest).toString();
   } finally {
     req.destroy();
-    try { fileIo.unlinkSync(zipPath); } catch (e) {}
+    try { fileIo.unlinkSync(zipPath); } catch (e) { /* 有意忽略 */ }
   }
 }
 

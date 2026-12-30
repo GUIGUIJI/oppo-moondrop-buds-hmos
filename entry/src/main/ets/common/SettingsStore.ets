@@ -82,7 +82,7 @@ export async function loadFeatureSwitches(ctx: common.UIAbilityContext, deviceId
         }
       }
     }
-  } catch (err) {}
+  } catch (err) { /* 有意忽略 */ }
   return states;
 }
 
@@ -96,7 +96,7 @@ export async function saveFeatureSwitch(ctx: common.UIAbilityContext, deviceId: 
     states[key] = on;
     await pref.put('k_features_' + deviceId, JSON.stringify(states));
     await pref.flush();
-  } catch (err) {}
+  } catch (err) { /* 有意忽略 */ }
 }
 
 /** 读取记忆的已连接设备，返回 { id, name } 或 null */

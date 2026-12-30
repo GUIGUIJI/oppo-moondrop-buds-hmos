@@ -1,10 +1,11 @@
-import { router, LengthMetrics, SegmentButton, SegmentButtonOptions, SegmentButtonTextItem, ItemRestriction, SymbolGlyphModifier } from '@kit.ArkUI';
+import { router, SegmentButton, SegmentButtonTextItem, ItemRestriction, SymbolGlyphModifier } from '@kit.ArkUI';
 import uiMaterial from '@ohos.arkui.uiMaterial';
 import { OptionDialog } from '../dialog/OptionDialog';
 import { ScanDialog } from '../dialog/ScanDialog';
 import { CaseBatteryIcon } from '../common/CaseIcon';
-import { buildOfficialNavTitleOptions } from '../common/ImmersiveGlass';
-import { GlassConfig, ImmersiveGlassCard, ImmersiveGlassPill, GlassButton, GlassToggle, glassBlurStyle, glassBlurOptions, glassInsetBg, themeCardBg, cardSurfaceBg, cardGlassBlur, cardGlassBorder, cardGlassGradient, themeCardBorder, pageSubColor, onBgMainColor, onBgSubColor } from '../common/ImmersiveGlass';
+import { buildOfficialNavTitleOptions, ImmersiveTopFade, TOP_BAR_SPACING, topFadeScrim, topFadeOpacity, connectionStatusColor, disabledOpacity } from '../common/ImmersiveGlass';
+import { GlassConfig, GlassToggle, cardSurfaceBg, cardGlassBlur, cardGlassBorder, cardGlassGradient, onBgMainColor, onBgSubColor } from '../common/ImmersiveGlass';
+import { GlassCard } from '../components/GlassCard';
 import { loadSettings, saveSetting, savePairedDevice, loadPairedDevice, loadFeatureSwitches, saveFeatureSwitch } from '../common/SettingsStore';
 import { FeatureCapability, baselineMoondropCapabilities } from '../common/DeviceCapabilities';
 import { FeatureSwitchDialog } from '../dialog/FeatureSwitchDialog';
@@ -14,7 +15,6 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { GaiaClient, ScanDevice, GaiaBattery, GaiaValue, GaiaLiveState, GAIA_FEATURE } from '../ble/GaiaClient';
 import { appendAppLog } from '../common/AppLog';
-import { HdsNavigation, HdsNavigationTitleMode, ScrollEffectType, hdsMaterial } from '@kit.UIDesignKit';
 
 /**
  * 水月雨 MOONDROP PILL 控制页（GAIA over BLE）
@@ -24,7 +24,8 @@ import { HdsNavigation, HdsNavigationTitleMode, ScrollEffectType, hdsMaterial } 
 @Entry
 @Component
 struct MoondropTest {
-  @StorageLink('glass_level') glassLevel: number = 2;   // 全局光感档位
+  @StorageLink('glass_level') glassLevel: number = 3;   // 全局光感档位
+  @State topFade: number = 0;   // 顶部渐变遮罩强度（随 Scroll 偏移）
   @StorageLink('status_bar_h') statusBarH: number = 36;
   @StorageLink('bottom_bar_h') bottomBarH: number = 16;
   @State devices: ScanDevice[] = [];
@@ -136,7 +137,7 @@ struct MoondropTest {
   });
   // 官方半模态沉浸材质（替代自定义背景色，系统接管折射/模糊/阴影）
   private sheetMaterial: uiMaterial.ImmersiveMaterial =
-    new uiMaterial.ImmersiveMaterial({ style: uiMaterial.ImmersiveStyle.ULTRA_THICK });
+    new uiMaterial.ImmersiveMaterial({ style: uiMaterial.ImmersiveStyle.THIN, materialColor: Color.Transparent, interactive: true, lightEffect: {} });
   // 双连接超时单选弹窗（官方 SelectDialog）
   private timeoutDialogController: CustomDialogController = new CustomDialogController({
     builder: OptionDialog({
@@ -183,12 +184,15 @@ struct MoondropTest {
       const params: ESObject = router.getParams();
       if (params !== undefined && params !== null) {
         if (typeof params['deviceId'] === 'string') { this.targetDeviceId = params['deviceId'] as string; }
-        if (typeof params['deviceName'] === 'string') { this.titleText = params['deviceName'] as string; }
+        if (typeof params['deviceName'] === 'string') {
+          this.titleText = params['deviceName'] as string;
+          GaiaClient.shared().setDeviceName(this.titleText);
+        }
         if (typeof params['sharedId'] === 'string') { this.sharedId = params['sharedId'] as string; }
         if (typeof params['demo'] === 'boolean') { this.demoMode = params['demo'] as boolean; }
         if (typeof params['imagePath'] === 'string') { this.imagePath = params['imagePath'] as string; }
       }
-    } catch (err) {}
+    } catch (err) { /* 有意忽略 */ }
     // 先载入全部可控功能与用户记忆的开关，保证未连接/探测失败时功能入口仍然可见
     this.initBaselineFeatures();
     if (this.demoMode) {
@@ -270,7 +274,7 @@ struct MoondropTest {
   private async initBaselineFeatures(): Promise<void> {
     const savedKeys: string = AppStorage.get<string>('gaia_confirmed_keys') ?? '';
     const confirmed: Set<string> = new Set<string>(savedKeys.split(',').filter((s: string) => s !== ''));
-    const base: FeatureCapability[] = baselineMoondropCapabilities().map((c: FeatureCapability): FeatureCapability => {
+    const base: FeatureCapability[] = baselineMoondropCapabilities(this.titleText).map((c: FeatureCapability): FeatureCapability => {
       return { key: c.key, label: c.label, defaultOn: c.defaultOn, confirmed: confirmed.has(c.key) };
     });
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -287,7 +291,7 @@ struct MoondropTest {
     if (eqOk) { confirmed.add('eq'); }
     if (voiceOk) { confirmed.add('promptTone'); }
     if (multiOk) { confirmed.add('dualDevice'); }
-    const base: FeatureCapability[] = baselineMoondropCapabilities();
+    const base: FeatureCapability[] = baselineMoondropCapabilities(this.titleText);
     const detected: FeatureCapability[] = base.map((c: FeatureCapability): FeatureCapability => {
       return { key: c.key, label: c.label, defaultOn: c.defaultOn, confirmed: confirmed.has(c.key) };
     });
@@ -432,6 +436,10 @@ struct MoondropTest {
       this.multiOn = this.demoSavedMulti;
       this.multiTimeout = this.demoSavedTimeout;
     }
+    if (this.scanTimerId !== -1) {
+      clearTimeout(this.scanTimerId);
+      this.scanTimerId = -1;
+    }
     // 只解绑页面 UI，不断开应用级 GATT 链路；只有应用退出才真正 disconnect
     this.client.detachPage();
     this.client.setConnectionCallback(null);
@@ -475,6 +483,8 @@ struct MoondropTest {
 
   // ============ 业务 ============
 
+  private scanTimerId: number = -1;
+
   private doScan(): void {
     this.scanning = true;
     // 记忆的已连接设备始终保留在首位，可直接选；扫描结果合并进去
@@ -494,7 +504,11 @@ struct MoondropTest {
       }
       this.devices = merged;
     });
-    setTimeout(() => {
+    if (this.scanTimerId !== -1) {
+      clearTimeout(this.scanTimerId);
+    }
+    this.scanTimerId = setTimeout(() => {
+      this.scanTimerId = -1;
       this.scanning = false;
       if (this.devices.length > 0) { this.scanDialogController.open(); }
       else { this.tip('未发现水月雨耳机'); }
@@ -876,11 +890,451 @@ struct MoondropTest {
   @Builder InfoRow(label: string, action: () => void) {
     Row() {
       Text(label).fontSize(14).fontColor(this.cardPrimary()).layoutWeight(1)
-      Text('›').fontSize(18).fontColor(this.subColor())
+      SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(16).fontColor([this.subColor()])
     }.width('100%').padding(12).onClick(action)
   }
 
   /** OPPO 同款详情页：标题 + 产品图 + 连接状态 + 声音三圆钮 + 音效行 */
+  @Builder
+  ProductPhotoBlock() {
+      // 产品图（自定义图优先，与主页卡片共享元素过渡）
+      if (this.imagePath !== '') {
+        Image(this.imagePath)
+          .width(280).height(228).objectFit(ImageFit.Contain)
+          .margin({ bottom: 4 })
+          .sharedTransition(this.sharedId, { duration: 400, curve: Curve.Friction })
+      } else {
+        Image($r('app.media.moondrop_product'))
+          .width(280).height(228).objectFit(ImageFit.Contain)
+          .margin({ bottom: 4 })
+          .sharedTransition(this.sharedId, { duration: 400, curve: Curve.Friction })
+      }
+      Text(this.imagePath !== '' ? '恢复默认图' : '更换产品图')
+        .fontSize(12).fontColor(this.subColor())
+        .width('100%').textAlign(TextAlign.Center)
+        .margin({ bottom: 8 })
+        .onClick(() => { this.changeProductImage(); })
+  }
+
+  @Builder
+  BatteryCardBlock() {
+      // 连接状态 + 电量（左耳 L / 右耳 R / 充电仓 图标，与 OPPO 一致三格）
+      Column() {
+        Row() {
+          Text('连接状态').fontSize(16).fontColor(this.cardPrimary())
+          Blank()
+          Text('• ' + (this.isConnected ? '已连接' : '未连接')).fontSize(12).fontColor(connectionStatusColor(this.isConnected, this.isDarkTheme))
+        }.width('100%').margin({ bottom: 12 })
+        Row() {
+          Column() {
+            Text(this.battery.left >= 0 ? this.battery.left + '%' : '--')
+              .fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.cardPrimary())
+              .height(30).maxLines(1)
+            Row() {
+              Text('L').fontSize(12).fontColor(this.subColor()).textAlign(TextAlign.Center)
+            }.width('100%').height(20).justifyContent(FlexAlign.Center).margin({ top: 4 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Center)
+          Column().width(1).height(44).backgroundColor(this.cardDivider())
+          Column() {
+            Text(this.battery.right >= 0 ? this.battery.right + '%' : '--')
+              .fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.cardPrimary())
+              .height(30).maxLines(1)
+            Row() {
+              Text('R').fontSize(12).fontColor(this.subColor()).textAlign(TextAlign.Center)
+            }.width('100%').height(20).justifyContent(FlexAlign.Center).margin({ top: 4 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Center)
+          Column().width(1).height(44).backgroundColor(this.cardDivider())
+          Column() {
+            Text(this.battery.caseVal >= 0 ? this.battery.caseVal + '%' : '--')
+              .fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.cardPrimary())
+              .height(30).maxLines(1)
+            Row() {
+              CaseBatteryIcon({ color: this.subColor() })
+            }.width('100%').height(20).justifyContent(FlexAlign.Center).margin({ top: 4 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Center)
+        }.width('100%').alignItems(VerticalAlign.Center)
+      }
+      .width('100%').padding(16).borderRadius(18)
+      .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
+      .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
+      .linearGradient({ angle: 135, colors: cardGlassGradient(this.glassLevel, this.wallpaperPath !== '') })
+      .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
+      .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
+        color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
+      .scale({ x: this.pressScale('battery'), y: this.pressScale('battery') })
+      .brightness(this.pressBright('battery'))
+      .animation({ duration: 160, curve: Curve.EaseOut })
+      .onTouch((e: TouchEvent) => { this.onCardTouch('battery', e); })
+      .margin({ bottom: 10 })
+  }
+
+  @Builder
+  FeatureSwitchBlock() {
+    // 本型号功能开关入口：按实际支持逐项开启
+    GlassCard({
+      dark: this.isDarkTheme, level: this.glassLevel, hasWallpaper: this.wallpaperPath !== '',
+      wallpaperIsLight: this.wallpaperIsLight, radius: 18, padLeft: 0, padRight: 0, padTop: 0, padBottom: 0,
+      onTap: (): void => { this.openFeatureDialog(); }
+    }) {
+      Row() {
+        Text('功能开关').fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.cardPrimary())
+        Blank()
+        Text(this.featureCaps.length === 0 ? '连接后自动识别' :
+          ('已识别 ' + this.featureCaps.length + ' 项 · 已开启 ' +
+            this.featureCaps.filter((c: FeatureCapability) => this.isFeatureOn(c.key)).length.toString() + ' 项'))
+          .fontSize(12).fontColor($r('app.color.accent')).maxLines(1)
+        SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([$r('app.color.accent')])
+          .margin({ left: 2 })
+      }.width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 })
+    }
+  }
+
+  @Builder
+  GainBlock() {
+      // 声音：增益效果三圆钮（对应 OPPO 降噪效果三圆钮）
+      if (this.isFeatureOn('gain')) {
+      this.GroupLabel('声音')
+      Column() {
+        Row() {
+          Text('增益效果').fontSize(16).fontColor(this.cardPrimary())
+        }.width('100%').margin({ bottom: 16 })
+        Row() {
+          // 低增益
+          Column() {
+            Image(this.gainLevel === 1 ? $r('app.media.ic_off_blue') : $r('app.media.ic_off_glyph_gray'))
+              .width(60).height(60).objectFit(ImageFit.Contain)
+              .scale({ x: this.pressedGain === 1 ? 0.82 : 1.0, y: this.pressedGain === 1 ? 0.82 : 1.0 })
+              .animation({ duration: 160, curve: Curve.EaseOut })
+            Text('低增益').fontSize(13)
+              .fontColor(this.gainLevel === 1 ? $r('app.color.accent') : this.cardPrimary())
+              .margin({ top: 8 })
+          }.layoutWeight(1).enabled(this.isConnected).opacity(disabledOpacity(this.isConnected))
+          .onClick(() => { this.pressedGain = 1; this.setGain(1); setTimeout(() => { this.pressedGain = -1; }, 180); })
+          // 中增益
+          Column() {
+            Image(this.gainLevel === 2 ? $r('app.media.ic_anc_blue') : $r('app.media.ic_anc_glyph_gray'))
+              .width(60).height(60).objectFit(ImageFit.Contain)
+              .scale({ x: this.pressedGain === 2 ? 0.82 : 1.0, y: this.pressedGain === 2 ? 0.82 : 1.0 })
+              .animation({ duration: 160, curve: Curve.EaseOut })
+            Text('中增益').fontSize(13)
+              .fontColor(this.gainLevel === 2 ? $r('app.color.accent') : this.cardPrimary())
+              .margin({ top: 8 })
+          }.layoutWeight(1).enabled(this.isConnected).opacity(disabledOpacity(this.isConnected))
+          .onClick(() => { this.pressedGain = 2; this.setGain(2); setTimeout(() => { this.pressedGain = -1; }, 180); })
+          // 高增益
+          Column() {
+            Image(this.gainLevel === 3 ? $r('app.media.ic_trans_blue') : $r('app.media.ic_trans_glyph_gray'))
+              .width(60).height(60).objectFit(ImageFit.Contain)
+              .scale({ x: this.pressedGain === 3 ? 0.82 : 1.0, y: this.pressedGain === 3 ? 0.82 : 1.0 })
+              .animation({ duration: 160, curve: Curve.EaseOut })
+            Text('高增益').fontSize(13)
+              .fontColor(this.gainLevel === 3 ? $r('app.color.accent') : this.cardPrimary())
+              .margin({ top: 8 })
+          }.layoutWeight(1).enabled(this.isConnected).opacity(disabledOpacity(this.isConnected))
+          .onClick(() => { this.pressedGain = 3; this.setGain(3); setTimeout(() => { this.pressedGain = -1; }, 180); })
+        }.width('100%')
+      }
+      .width('100%').padding(16).borderRadius(18)
+      .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
+      .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
+      .linearGradient({ angle: 135, colors: cardGlassGradient(this.glassLevel, this.wallpaperPath !== '') })
+      .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
+      .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
+        color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
+      .scale({ x: this.pressScale('gain'), y: this.pressScale('gain') })
+      .brightness(this.pressBright('gain'))
+      .animation({ duration: 160, curve: Curve.EaseOut })
+      .onTouch((e: TouchEvent) => { this.onCardTouch('gain', e); })
+      }
+  }
+
+  @Builder
+  AudioBlock() {
+      // 音效：调音预设 + 提示音 + 双设备连接（对应 OPPO 音效列表行）
+      if (this.isFeatureOn('eq') || this.isFeatureOn('promptTone') || this.isFeatureOn('dualDevice')) {
+      this.GroupLabel('音效')
+      Column() {
+        if (this.isFeatureOn('eq')) {
+        Row() {
+          Text('调音预设').fontSize(16).fontColor(this.cardPrimary())
+          Blank()
+          Text((this.isConnected && this.eqPreset >= 0 ? this.eqPresetName(this.eqPreset) : '未读取') + ' ›')
+            .fontSize(14).fontColor(this.subColor())
+        }.width('100%').padding({ top: 12, bottom: 12 })
+        .enabled(this.isConnected).opacity(disabledOpacity(this.isConnected))
+        .onClick(() => {
+          this.eqSheetSel = this.eqPreset >= 0 ? this.eqPreset : 0;
+          this.eqDialogController.open();
+        })
+        }
+        if (this.isFeatureOn('eq') && (this.isFeatureOn('promptTone') || this.isFeatureOn('dualDevice'))) {
+          Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
+        }
+        if (this.isFeatureOn('promptTone')) {
+        Row() {
+          Text('提示音').fontSize(16).fontColor(this.cardPrimary())
+          Blank()
+          GlassToggle({ isOn: this.isConnected && this.voiceOn, enabled2: this.isConnected,
+            onChange2: (v: boolean) => { this.toggleVoice(v); } })
+        }.width('100%').padding({ top: 12, bottom: 12 })
+        }
+        if (this.isFeatureOn('promptTone') && this.isFeatureOn('dualDevice')) {
+          Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
+        }
+        if (this.isFeatureOn('dualDevice')) {
+        Row() {
+          Text('双设备连接').fontSize(16).fontColor(this.cardPrimary())
+          Blank()
+          GlassToggle({ isOn: this.isConnected && this.multiOn, enabled2: this.isConnected,
+            onChange2: (v: boolean) => { this.toggleMulti(v); } })
+        }.width('100%').padding({ top: 12, bottom: 12 })
+        if (this.multiOn) {
+          Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
+          Row() {
+            Text('超时关闭双连接').fontSize(16).fontColor(this.cardPrimary())
+            Blank()
+            Text('当前: ' + this.timeoutName(this.timeoutSliderVal) + ' ›')
+              .fontSize(13).fontColor(this.subColor())
+          }.width('100%').padding({ top: 12, bottom: 12 })
+          .enabled(this.isConnected).opacity(disabledOpacity(this.isConnected))
+          .onClick(() => { this.timeoutDialogController.open(); })
+        }
+        }
+      }
+      .width('100%').padding(16).borderRadius(18)
+      .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
+      .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
+      .linearGradient({ angle: 135, colors: cardGlassGradient(this.glassLevel, this.wallpaperPath !== '') })
+      .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
+      .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
+        color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
+      .scale({ x: this.pressScale('audio'), y: this.pressScale('audio') })
+      .brightness(this.pressBright('audio'))
+      .animation({ duration: 160, curve: Curve.EaseOut })
+      .onTouch((e: TouchEvent) => { this.onCardTouch('audio', e); })
+      }
+  }
+
+  @Builder
+  AncBlock() {
+      // 降噪（GAIA ANC V1/V2）
+      if (this.isFeatureOn('anc')) {
+      this.GroupLabel('降噪')
+      Column() {
+        Row() {
+          Text('降噪开关').fontSize(16).fontColor(this.cardPrimary())
+          Blank()
+          GlassToggle({ isOn: this.isConnected && this.ancOn, enabled2: this.isConnected,
+            onChange2: (v: boolean) => { this.toggleAnc(v); } })
+        }.width('100%').padding({ top: 12, bottom: 12 })
+        Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
+        Row() {
+          Text('降噪模式').fontSize(14).fontColor(this.cardPrimary()).layoutWeight(1)
+          Text('关闭').fontSize(12).fontWeight(FontWeight.Medium)
+            .fontColor(this.ancV2Mode === 0 ? '#FFFFFF' : $r('app.color.accent'))
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 }).borderRadius(14)
+            .backgroundColor(this.ancV2Mode === 0 ? $r('app.color.accent') :
+              (this.cardPrimary() === '#FFFFFF' ? '#22FFFFFF' : '#14000000'))
+            .enabled(this.isConnected)
+            .onClick(() => { this.setAncMode(0); })
+          Text('降噪').fontSize(12).fontWeight(FontWeight.Medium).margin({ left: 8 })
+            .fontColor(this.ancV2Mode === 1 ? '#FFFFFF' : $r('app.color.accent'))
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 }).borderRadius(14)
+            .backgroundColor(this.ancV2Mode === 1 ? $r('app.color.accent') :
+              (this.cardPrimary() === '#FFFFFF' ? '#22FFFFFF' : '#14000000'))
+            .enabled(this.isConnected)
+            .onClick(() => { this.setAncMode(1); })
+          Text('通透').fontSize(12).fontWeight(FontWeight.Medium).margin({ left: 8 })
+            .fontColor(this.ancV2Mode === 2 ? '#FFFFFF' : $r('app.color.accent'))
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 }).borderRadius(14)
+            .backgroundColor(this.ancV2Mode === 2 ? $r('app.color.accent') :
+              (this.cardPrimary() === '#FFFFFF' ? '#22FFFFFF' : '#14000000'))
+            .enabled(this.isConnected)
+            .onClick(() => { this.setAncMode(2); })
+        }.width('100%').padding({ top: 12, bottom: 12 }).alignItems(VerticalAlign.Center)
+      }
+      .width('100%').padding(16).borderRadius(18)
+      .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
+      .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
+      .linearGradient({ angle: 135, colors: cardGlassGradient(this.glassLevel, this.wallpaperPath !== '') })
+      .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
+      .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
+        color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
+      }
+  }
+
+  @Builder
+  CodecBlock() {
+      // 编解码（LC3 / LDAC / LHDC）
+      if (this.isFeatureOn('codec')) {
+      this.GroupLabel('编解码')
+      Column() {
+        Row() {
+          Text('LC3').fontSize(16).fontColor(this.cardPrimary())
+          Blank()
+          GlassToggle({ isOn: this.isConnected && this.lc3On, enabled2: this.isConnected,
+            onChange2: (v: boolean) => { this.toggleCodec('LC3', v); } })
+        }.width('100%').padding({ top: 12, bottom: 12 })
+        Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
+        Row() {
+          Text('LDAC').fontSize(16).fontColor(this.cardPrimary())
+          Blank()
+          GlassToggle({ isOn: this.isConnected && this.ldacOn, enabled2: this.isConnected,
+            onChange2: (v: boolean) => { this.toggleCodec('LDAC', v); } })
+        }.width('100%').padding({ top: 12, bottom: 12 })
+        Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
+        Row() {
+          Text('LHDC').fontSize(16).fontColor(this.cardPrimary())
+          Blank()
+          GlassToggle({ isOn: this.isConnected && this.lhdcOn, enabled2: this.isConnected,
+            onChange2: (v: boolean) => { this.toggleCodec('LHDC', v); } })
+        }.width('100%').padding({ top: 12, bottom: 12 })
+      }
+      .width('100%').padding(16).borderRadius(18)
+      .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
+      .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
+      .linearGradient({ angle: 135, colors: cardGlassGradient(this.glassLevel, this.wallpaperPath !== '') })
+      .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
+      .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
+        color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
+      }
+  }
+
+  @Builder
+  SpatialBlock() {
+      // 空间音频 + 头部追踪
+      if (this.isFeatureOn('spatialAudio')) {
+      this.GroupLabel('空间音频')
+      Column() {
+        Row() {
+          Text('空间音频').fontSize(16).fontColor(this.cardPrimary())
+          Blank()
+          GlassToggle({ isOn: this.isConnected && this.spatialOn, enabled2: this.isConnected,
+            onChange2: (v: boolean) => { this.toggleSpatial(v); } })
+        }.width('100%').padding({ top: 12, bottom: 12 })
+        Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
+        Row() {
+          Text('头部追踪').fontSize(16).fontColor(this.cardPrimary())
+          Blank()
+          Text('开启 ›').fontSize(13).fontColor($r('app.color.accent')).padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .enabled(this.isConnected).opacity(disabledOpacity(this.isConnected))
+            .onClick(() => { this.setHeadTracking(true); })
+          Text('关闭 ›').fontSize(13).fontColor($r('app.color.accent')).padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .enabled(this.isConnected).opacity(disabledOpacity(this.isConnected))
+            .onClick(() => { this.setHeadTracking(false); })
+        }.width('100%').padding({ top: 12, bottom: 12 })
+      }
+      .width('100%').padding(16).borderRadius(18)
+      .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
+      .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
+      .linearGradient({ angle: 135, colors: cardGlassGradient(this.glassLevel, this.wallpaperPath !== '') })
+      .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
+      .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
+        color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
+      }
+  }
+
+  @Builder
+  MoreSettingsBlock() {
+      // 灯光 / 动态低音 / 声道反转 / 佩戴检测
+      if (this.isFeatureOn('led') || this.isFeatureOn('dynamicBass') ||
+          this.isFeatureOn('channelSwap') || this.isFeatureOn('wearDetect')) {
+      this.GroupLabel('更多设置')
+      Column() {
+        if (this.isFeatureOn('led')) {
+          Row() {
+            Text('指示灯').fontSize(16).fontColor(this.cardPrimary())
+            Blank()
+            GlassToggle({ isOn: this.isConnected && this.ledOn, enabled2: this.isConnected,
+              onChange2: (v: boolean) => { this.toggleLed(v); } })
+          }.width('100%').padding({ top: 12, bottom: 12 })
+        }
+        if (this.isFeatureOn('led') && this.isFeatureOn('dynamicBass')) {
+          Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
+        }
+        if (this.isFeatureOn('dynamicBass')) {
+          Row() {
+            Text('动态低音').fontSize(16).fontColor(this.cardPrimary())
+            Blank()
+            GlassToggle({ isOn: this.isConnected && this.dynBassOn, enabled2: this.isConnected,
+              onChange2: (v: boolean) => { this.toggleDynamicBass(v); } })
+          }.width('100%').padding({ top: 12, bottom: 12 })
+        }
+        if ((this.isFeatureOn('led') || this.isFeatureOn('dynamicBass')) && this.isFeatureOn('channelSwap')) {
+          Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
+        }
+        if (this.isFeatureOn('channelSwap')) {
+          Row() {
+            Text('左右声道反转').fontSize(16).fontColor(this.cardPrimary())
+            Blank()
+            GlassToggle({ isOn: this.isConnected && this.channelSwapOn, enabled2: this.isConnected,
+              onChange2: (v: boolean) => { this.toggleChannelSwap(v); } })
+          }.width('100%').padding({ top: 12, bottom: 12 })
+        }
+        if ((this.isFeatureOn('led') || this.isFeatureOn('dynamicBass') || this.isFeatureOn('channelSwap')) &&
+            this.isFeatureOn('wearDetect')) {
+          Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
+        }
+        if (this.isFeatureOn('wearDetect')) {
+          Row() {
+            Column() {
+              Text('佩戴检测').fontSize(16).fontColor(this.cardPrimary())
+              Text(this.wearState).fontSize(12).fontColor(this.subColor()).margin({ top: 2 })
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            Text('读取 ›').fontSize(12).fontColor($r('app.color.accent'))
+          }.width('100%').padding({ top: 12, bottom: 12 })
+          .onClick(() => { this.readWear(); })
+        }
+      }
+      .width('100%').padding(16).borderRadius(18)
+      .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
+      .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
+      .linearGradient({ angle: 135, colors: cardGlassGradient(this.glassLevel, this.wallpaperPath !== '') })
+      .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
+      .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
+        color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
+      }
+  }
+
+  @Builder
+  DevicePowerBlock() {
+      // 设备信息与关机
+      if (this.isFeatureOn('deviceInfo') || this.isFeatureOn('powerOff')) {
+      this.GroupLabel('设备与系统')
+      Column() {
+        if (this.isFeatureOn('deviceInfo')) {
+          Row() {
+            Text('设备信息').fontSize(16).fontColor(this.cardPrimary())
+            Blank()
+            Text(this.deviceInfoText).fontSize(12).fontColor(this.subColor())
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1).textAlign(TextAlign.End).margin({ left: 8 })
+          }.width('100%').padding({ top: 12, bottom: 12 })
+          .onClick(() => { this.readExtendedSettings(); })
+        }
+        if (this.isFeatureOn('deviceInfo') && this.isFeatureOn('powerOff')) {
+          Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
+        }
+        if (this.isFeatureOn('powerOff')) {
+          Row() {
+            Text('一键关机').fontSize(16).fontColor(this.cardPrimary())
+            Blank()
+            Text('关机 ›').fontSize(12).fontColor($r('app.color.accent'))
+          }.width('100%').padding({ top: 12, bottom: 12 })
+          .onClick(() => { this.confirmPowerOff(); })
+        }
+      }
+      .width('100%').padding(16).borderRadius(18)
+      .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
+      .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
+      .linearGradient({ angle: 135, colors: cardGlassGradient(this.glassLevel, this.wallpaperPath !== '') })
+      .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
+      .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
+        color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
+      }
+  }
+
   build() {
     Stack({ alignContent: Alignment.Top }) {
       // 底层全屏壁纸（独立于 Navigation，铺满状态栏后方）
@@ -907,419 +1361,26 @@ struct MoondropTest {
         Scroll(this.scroller) {
           Column() {
 
-            // 产品图（自定义图优先，与主页卡片共享元素过渡）
-            if (this.imagePath !== '') {
-              Image(this.imagePath)
-                .width(280).height(228).objectFit(ImageFit.Contain)
-                .margin({ bottom: 4 })
-                .sharedTransition(this.sharedId, { duration: 400, curve: Curve.Friction })
-            } else {
-              Image($r('app.media.moondrop_product'))
-                .width(280).height(228).objectFit(ImageFit.Contain)
-                .margin({ bottom: 4 })
-                .sharedTransition(this.sharedId, { duration: 400, curve: Curve.Friction })
-            }
-            Text(this.imagePath !== '' ? '恢复默认图' : '更换产品图')
-              .fontSize(11).fontColor(this.subColor())
-              .width('100%').textAlign(TextAlign.Center)
-              .margin({ bottom: 8 })
-              .onClick(() => { this.changeProductImage(); })
+            this.ProductPhotoBlock();
 
-            // 连接状态 + 电量（左耳 L / 右耳 R / 充电仓 图标，与 OPPO 一致三格）
-            Column() {
-              Row() {
-                Text('连接状态').fontSize(16).fontColor(this.cardPrimary())
-                Blank()
-                Text('• ' + (this.isConnected ? '已连接' : '未连接')).fontSize(12).fontColor($r('app.color.accent'))
-              }.width('100%').margin({ bottom: 12 })
-              Row() {
-                Column() {
-                  Text(this.battery.left >= 0 ? this.battery.left + '%' : '--')
-                    .fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.cardPrimary())
-                    .height(30).maxLines(1)
-                  Row() {
-                    Text('L').fontSize(12).fontColor(this.subColor()).textAlign(TextAlign.Center)
-                  }.width('100%').height(20).justifyContent(FlexAlign.Center).margin({ top: 4 })
-                }.layoutWeight(1).alignItems(HorizontalAlign.Center)
-                Column().width(1).height(44).backgroundColor(this.cardDivider())
-                Column() {
-                  Text(this.battery.right >= 0 ? this.battery.right + '%' : '--')
-                    .fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.cardPrimary())
-                    .height(30).maxLines(1)
-                  Row() {
-                    Text('R').fontSize(12).fontColor(this.subColor()).textAlign(TextAlign.Center)
-                  }.width('100%').height(20).justifyContent(FlexAlign.Center).margin({ top: 4 })
-                }.layoutWeight(1).alignItems(HorizontalAlign.Center)
-                Column().width(1).height(44).backgroundColor(this.cardDivider())
-                Column() {
-                  Text(this.battery.caseVal >= 0 ? this.battery.caseVal + '%' : '--')
-                    .fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.cardPrimary())
-                    .height(30).maxLines(1)
-                  Row() {
-                    CaseBatteryIcon({ color: this.subColor() })
-                  }.width('100%').height(20).justifyContent(FlexAlign.Center).margin({ top: 4 })
-                }.layoutWeight(1).alignItems(HorizontalAlign.Center)
-              }.width('100%').alignItems(VerticalAlign.Center)
-            }
-            .width('100%').padding(16).borderRadius(18)
-            .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-            .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
-            .linearGradient({ angle: 135, colors: [
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[0][0], 0],
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[1][0], 1]
-            ] })
-            .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
-            .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
-              color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
-            .scale({ x: this.pressScale('battery'), y: this.pressScale('battery') })
-            .brightness(this.pressBright('battery'))
-            .animation({ duration: 160, curve: Curve.EaseOut })
-            .onTouch((e: TouchEvent) => { this.onCardTouch('battery', e); })
-            .margin({ bottom: 10 })
+            this.BatteryCardBlock();
 
-            // 本型号功能开关入口：按实际支持逐项开启
-            Row() {
-              Text('功能开关（' + this.titleText + '）').fontSize(14).fontColor(this.cardPrimary())
-                .layoutWeight(1)
-              Text(this.featureCaps.length === 0 ? '连接后自动识别 ›' :
-                ('已识别 ' + this.featureCaps.length + ' 项 · 已开启 ' +
-                  this.featureCaps.filter((c: FeatureCapability) => this.isFeatureOn(c.key)).length.toString() + ' 项 ›'))
-                .fontSize(12).fontColor($r('app.color.accent'))
-            }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 10 })
-            .onClick(() => { this.openFeatureDialog(); })
+            this.FeatureSwitchBlock();
 
-            // 声音：增益效果三圆钮（对应 OPPO 降噪效果三圆钮）
-            if (this.isFeatureOn('gain')) {
-            this.GroupLabel('声音')
-            Column() {
-              Row() {
-                Text('增益效果').fontSize(16).fontColor(this.cardPrimary())
-              }.width('100%').margin({ bottom: 16 })
-              Row() {
-                // 低增益
-                Column() {
-                  Image(this.gainLevel === 1 ? $r('app.media.ic_off_blue') : $r('app.media.ic_off_glyph_gray'))
-                    .width(60).height(60).objectFit(ImageFit.Contain)
-                    .scale({ x: this.pressedGain === 1 ? 0.82 : 1.0, y: this.pressedGain === 1 ? 0.82 : 1.0 })
-                    .animation({ duration: 160, curve: Curve.EaseOut })
-                  Text('低增益').fontSize(13)
-                    .fontColor(this.gainLevel === 1 ? $r('app.color.accent') : this.cardPrimary())
-                    .margin({ top: 8 })
-                }.layoutWeight(1).enabled(this.isConnected).opacity(this.isConnected ? 1.0 : 0.85)
-                .onClick(() => { this.pressedGain = 1; this.setGain(1); setTimeout(() => { this.pressedGain = -1; }, 180); })
-                // 中增益
-                Column() {
-                  Image(this.gainLevel === 2 ? $r('app.media.ic_anc_blue') : $r('app.media.ic_anc_glyph_gray'))
-                    .width(60).height(60).objectFit(ImageFit.Contain)
-                    .scale({ x: this.pressedGain === 2 ? 0.82 : 1.0, y: this.pressedGain === 2 ? 0.82 : 1.0 })
-                    .animation({ duration: 160, curve: Curve.EaseOut })
-                  Text('中增益').fontSize(13)
-                    .fontColor(this.gainLevel === 2 ? $r('app.color.accent') : this.cardPrimary())
-                    .margin({ top: 8 })
-                }.layoutWeight(1).enabled(this.isConnected).opacity(this.isConnected ? 1.0 : 0.85)
-                .onClick(() => { this.pressedGain = 2; this.setGain(2); setTimeout(() => { this.pressedGain = -1; }, 180); })
-                // 高增益
-                Column() {
-                  Image(this.gainLevel === 3 ? $r('app.media.ic_trans_blue') : $r('app.media.ic_trans_glyph_gray'))
-                    .width(60).height(60).objectFit(ImageFit.Contain)
-                    .scale({ x: this.pressedGain === 3 ? 0.82 : 1.0, y: this.pressedGain === 3 ? 0.82 : 1.0 })
-                    .animation({ duration: 160, curve: Curve.EaseOut })
-                  Text('高增益').fontSize(13)
-                    .fontColor(this.gainLevel === 3 ? $r('app.color.accent') : this.cardPrimary())
-                    .margin({ top: 8 })
-                }.layoutWeight(1).enabled(this.isConnected).opacity(this.isConnected ? 1.0 : 0.85)
-                .onClick(() => { this.pressedGain = 3; this.setGain(3); setTimeout(() => { this.pressedGain = -1; }, 180); })
-              }.width('100%')
-            }
-            .width('100%').padding(16).borderRadius(18)
-            .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-            .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
-            .linearGradient({ angle: 135, colors: [
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[0][0], 0],
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[1][0], 1]
-            ] })
-            .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
-            .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
-              color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
-            .scale({ x: this.pressScale('gain'), y: this.pressScale('gain') })
-            .brightness(this.pressBright('gain'))
-            .animation({ duration: 160, curve: Curve.EaseOut })
-            .onTouch((e: TouchEvent) => { this.onCardTouch('gain', e); })
-            }
+            this.GainBlock();
 
-            // 音效：调音预设 + 提示音 + 双设备连接（对应 OPPO 音效列表行）
-            if (this.isFeatureOn('eq') || this.isFeatureOn('promptTone') || this.isFeatureOn('dualDevice')) {
-            this.GroupLabel('音效')
-            Column() {
-              if (this.isFeatureOn('eq')) {
-              Row() {
-                Text('调音预设').fontSize(16).fontColor(this.cardPrimary())
-                Blank()
-                Text((this.isConnected && this.eqPreset >= 0 ? this.eqPresetName(this.eqPreset) : '未读取') + ' ›')
-                  .fontSize(14).fontColor(this.subColor())
-              }.width('100%').padding({ top: 12, bottom: 12 })
-              .enabled(this.isConnected).opacity(this.isConnected ? 1.0 : 0.4)
-              .onClick(() => {
-                this.eqSheetSel = this.eqPreset >= 0 ? this.eqPreset : 0;
-                this.eqDialogController.open();
-              })
-              }
-              if (this.isFeatureOn('eq') && (this.isFeatureOn('promptTone') || this.isFeatureOn('dualDevice'))) {
-                Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
-                  .margin({ top: 4, bottom: 4 })
-              }
-              if (this.isFeatureOn('promptTone')) {
-              Row() {
-                Text('提示音').fontSize(16).fontColor(this.cardPrimary())
-                Blank()
-                GlassToggle({ isOn: this.isConnected && this.voiceOn, enabled2: this.isConnected,
-                  onChange2: (v: boolean) => { this.toggleVoice(v); } })
-              }.width('100%').padding({ top: 12, bottom: 12 })
-              }
-              if (this.isFeatureOn('promptTone') && this.isFeatureOn('dualDevice')) {
-                Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
-                  .margin({ top: 4, bottom: 4 })
-              }
-              if (this.isFeatureOn('dualDevice')) {
-              Row() {
-                Text('双设备连接').fontSize(16).fontColor(this.cardPrimary())
-                Blank()
-                GlassToggle({ isOn: this.isConnected && this.multiOn, enabled2: this.isConnected,
-                  onChange2: (v: boolean) => { this.toggleMulti(v); } })
-              }.width('100%').padding({ top: 12, bottom: 12 })
-              if (this.multiOn) {
-                Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
-                  .margin({ top: 4, bottom: 4 })
-                Row() {
-                  Text('超时关闭双连接').fontSize(16).fontColor(this.cardPrimary())
-                  Blank()
-                  Text('当前: ' + this.timeoutName(this.timeoutSliderVal) + ' ›')
-                    .fontSize(13).fontColor(this.subColor())
-                }.width('100%').padding({ top: 12, bottom: 12 })
-                .enabled(this.isConnected).opacity(this.isConnected ? 1.0 : 0.4)
-                .onClick(() => { this.timeoutDialogController.open(); })
-              }
-              }
-            }
-            .width('100%').padding(16).borderRadius(18)
-            .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-            .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
-            .linearGradient({ angle: 135, colors: [
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[0][0], 0],
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[1][0], 1]
-            ] })
-            .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
-            .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
-              color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
-            .scale({ x: this.pressScale('audio'), y: this.pressScale('audio') })
-            .brightness(this.pressBright('audio'))
-            .animation({ duration: 160, curve: Curve.EaseOut })
-            .onTouch((e: TouchEvent) => { this.onCardTouch('audio', e); })
-            }
+            this.AudioBlock();
 
-            // 降噪（GAIA ANC V1/V2）
-            if (this.isFeatureOn('anc')) {
-            this.GroupLabel('降噪')
-            Column() {
-              Row() {
-                Text('降噪开关').fontSize(16).fontColor(this.cardPrimary())
-                Blank()
-                GlassToggle({ isOn: this.isConnected && this.ancOn, enabled2: this.isConnected,
-                  onChange2: (v: boolean) => { this.toggleAnc(v); } })
-              }.width('100%').padding({ top: 12, bottom: 12 })
-              Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
-              Row() {
-                Text('降噪模式').fontSize(14).fontColor(this.cardPrimary()).layoutWeight(1)
-                Text('关闭').fontSize(12).fontColor($r('app.color.accent')).padding({ left: 8, right: 8 })
-                  .onClick(() => { this.setAncMode(0); })
-                Text('降噪').fontSize(12).fontColor($r('app.color.accent')).padding({ left: 8, right: 8 })
-                  .onClick(() => { this.setAncMode(1); })
-                Text('通透').fontSize(12).fontColor($r('app.color.accent')).padding({ left: 8, right: 8 })
-                  .onClick(() => { this.setAncMode(2); })
-              }.width('100%').padding({ top: 12, bottom: 12 })
-              Text('当前模式码: ' + (this.ancV2Mode >= 0 ? this.ancV2Mode.toString() : '未读取'))
-                .fontSize(11).fontColor(this.subColor()).width('100%').padding({ bottom: 6 })
-            }
-            .width('100%').padding(16).borderRadius(18)
-            .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-            .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
-            .linearGradient({ angle: 135, colors: [
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[0][0], 0],
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[1][0], 1]
-            ] })
-            .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
-            .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
-              color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
-            }
+            this.AncBlock();
 
-            // 编解码（LC3 / LDAC / LHDC）
-            if (this.isFeatureOn('codec')) {
-            this.GroupLabel('编解码')
-            Column() {
-              Row() {
-                Text('LC3').fontSize(16).fontColor(this.cardPrimary())
-                Blank()
-                GlassToggle({ isOn: this.isConnected && this.lc3On, enabled2: this.isConnected,
-                  onChange2: (v: boolean) => { this.toggleCodec('LC3', v); } })
-              }.width('100%').padding({ top: 12, bottom: 12 })
-              Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
-              Row() {
-                Text('LDAC').fontSize(16).fontColor(this.cardPrimary())
-                Blank()
-                GlassToggle({ isOn: this.isConnected && this.ldacOn, enabled2: this.isConnected,
-                  onChange2: (v: boolean) => { this.toggleCodec('LDAC', v); } })
-              }.width('100%').padding({ top: 12, bottom: 12 })
-              Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
-              Row() {
-                Text('LHDC').fontSize(16).fontColor(this.cardPrimary())
-                Blank()
-                GlassToggle({ isOn: this.isConnected && this.lhdcOn, enabled2: this.isConnected,
-                  onChange2: (v: boolean) => { this.toggleCodec('LHDC', v); } })
-              }.width('100%').padding({ top: 12, bottom: 12 })
-            }
-            .width('100%').padding(16).borderRadius(18)
-            .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-            .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
-            .linearGradient({ angle: 135, colors: [
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[0][0], 0],
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[1][0], 1]
-            ] })
-            .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
-            .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
-              color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
-            }
+            this.CodecBlock();
 
-            // 空间音频 + 头部追踪
-            if (this.isFeatureOn('spatialAudio')) {
-            Column() {
-              Row() {
-                Text('空间音频').fontSize(16).fontColor(this.cardPrimary())
-                Blank()
-                GlassToggle({ isOn: this.isConnected && this.spatialOn, enabled2: this.isConnected,
-                  onChange2: (v: boolean) => { this.toggleSpatial(v); } })
-              }.width('100%').padding({ top: 12, bottom: 12 })
-              Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
-              Row() {
-                Text('头部追踪').fontSize(16).fontColor(this.cardPrimary())
-                Blank()
-                Text('开启 ›').fontSize(12).fontColor($r('app.color.accent')).padding({ left: 10 })
-                  .onClick(() => { this.setHeadTracking(true); })
-                Text('关闭 ›').fontSize(12).fontColor($r('app.color.accent'))
-                  .onClick(() => { this.setHeadTracking(false); })
-              }.width('100%').padding({ top: 12, bottom: 12 })
-            }
-            .width('100%').padding(16).borderRadius(18)
-            .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-            .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
-            .linearGradient({ angle: 135, colors: [
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[0][0], 0],
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[1][0], 1]
-            ] })
-            .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
-            .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
-              color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
-            }
+            this.SpatialBlock();
 
-            // 灯光 / 动态低音 / 声道反转 / 佩戴检测
-            if (this.isFeatureOn('led') || this.isFeatureOn('dynamicBass') ||
-                this.isFeatureOn('channelSwap') || this.isFeatureOn('wearDetect')) {
-            this.GroupLabel('更多设置')
-            Column() {
-              if (this.isFeatureOn('led')) {
-                Row() {
-                  Text('指示灯').fontSize(16).fontColor(this.cardPrimary())
-                  Blank()
-                  GlassToggle({ isOn: this.isConnected && this.ledOn, enabled2: this.isConnected,
-                    onChange2: (v: boolean) => { this.toggleLed(v); } })
-                }.width('100%').padding({ top: 12, bottom: 12 })
-              }
-              if (this.isFeatureOn('led') && this.isFeatureOn('dynamicBass')) {
-                Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
-              }
-              if (this.isFeatureOn('dynamicBass')) {
-                Row() {
-                  Text('动态低音').fontSize(16).fontColor(this.cardPrimary())
-                  Blank()
-                  GlassToggle({ isOn: this.isConnected && this.dynBassOn, enabled2: this.isConnected,
-                    onChange2: (v: boolean) => { this.toggleDynamicBass(v); } })
-                }.width('100%').padding({ top: 12, bottom: 12 })
-              }
-              if ((this.isFeatureOn('led') || this.isFeatureOn('dynamicBass')) && this.isFeatureOn('channelSwap')) {
-                Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
-              }
-              if (this.isFeatureOn('channelSwap')) {
-                Row() {
-                  Text('左右声道反转').fontSize(16).fontColor(this.cardPrimary())
-                  Blank()
-                  GlassToggle({ isOn: this.isConnected && this.channelSwapOn, enabled2: this.isConnected,
-                    onChange2: (v: boolean) => { this.toggleChannelSwap(v); } })
-                }.width('100%').padding({ top: 12, bottom: 12 })
-              }
-              if ((this.isFeatureOn('led') || this.isFeatureOn('dynamicBass') || this.isFeatureOn('channelSwap')) &&
-                  this.isFeatureOn('wearDetect')) {
-                Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
-              }
-              if (this.isFeatureOn('wearDetect')) {
-                Row() {
-                  Column() {
-                    Text('佩戴检测').fontSize(16).fontColor(this.cardPrimary())
-                    Text(this.wearState).fontSize(10).fontColor(this.subColor()).margin({ top: 2 })
-                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-                  Text('读取 ›').fontSize(12).fontColor($r('app.color.accent'))
-                }.width('100%').padding({ top: 12, bottom: 12 })
-                .onClick(() => { this.readWear(); })
-              }
-            }
-            .width('100%').padding(16).borderRadius(18)
-            .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-            .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
-            .linearGradient({ angle: 135, colors: [
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[0][0], 0],
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[1][0], 1]
-            ] })
-            .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
-            .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
-              color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
-            }
+            this.MoreSettingsBlock();
 
-            // 设备信息与关机
-            if (this.isFeatureOn('deviceInfo') || this.isFeatureOn('powerOff')) {
-            this.GroupLabel('设备与系统')
-            Column() {
-              if (this.isFeatureOn('deviceInfo')) {
-                Row() {
-                  Text('设备信息').fontSize(16).fontColor(this.cardPrimary())
-                  Blank()
-                  Text(this.deviceInfoText).fontSize(10).fontColor(this.subColor())
-                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .layoutWeight(1).textAlign(TextAlign.End).margin({ left: 8 })
-                }.width('100%').padding({ top: 12, bottom: 12 })
-                .onClick(() => { this.readExtendedSettings(); })
-              }
-              if (this.isFeatureOn('deviceInfo') && this.isFeatureOn('powerOff')) {
-                Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 4, bottom: 4 })
-              }
-              if (this.isFeatureOn('powerOff')) {
-                Row() {
-                  Text('一键关机').fontSize(16).fontColor(this.cardPrimary())
-                  Blank()
-                  Text('关机 ›').fontSize(12).fontColor($r('app.color.accent'))
-                }.width('100%').padding({ top: 12, bottom: 12 })
-                .onClick(() => { this.confirmPowerOff(); })
-              }
-            }
-            .width('100%').padding(16).borderRadius(18)
-            .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-            .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
-            .linearGradient({ angle: 135, colors: [
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[0][0], 0],
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[1][0], 1]
-            ] })
-            .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
-            .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
-              color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
-            }
+            this.DevicePowerBlock();
+
 
             if (this.tipText !== '') {
               Text(this.tipText).fontSize(12).fontColor($r('app.color.accent'))
@@ -1327,9 +1388,12 @@ struct MoondropTest {
             }
             Column().height(28)
           }
-          .width('100%').padding({ left: 16, right: 16, bottom: 56 + this.bottomBarH + 20 })
+          .width('100%').padding({ left: 16, right: 16, top: TOP_BAR_SPACING, bottom: this.bottomBarH + 28 })
         }
         .width('100%').height('100%').scrollBar(BarState.Off)
+        .onDidScroll(() => {
+          this.topFade = topFadeOpacity(Math.max(0, this.scroller.currentOffset().yOffset), this.glassLevel);
+        })
       }
       .title(this.titleText, buildOfficialNavTitleOptions(
         this.glassLevel, this.isDarkTheme, this.wallpaperPath !== '', this.wallpaperTopIsLight))
@@ -1343,6 +1407,11 @@ struct MoondropTest {
       .backgroundColor(Color.Transparent)
       .padding({ top: this.statusBarH + 8 })
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+      ImmersiveTopFade({
+        topHeight: this.statusBarH + TOP_BAR_SPACING + 12,
+        scrim: topFadeScrim(this.isDarkTheme, this.wallpaperPath !== '', this.wallpaperTopIsLight),
+        ratio: this.topFade
+      })
     }
     .width('100%').height('100%')
     .onTouch((e: TouchEvent) => {

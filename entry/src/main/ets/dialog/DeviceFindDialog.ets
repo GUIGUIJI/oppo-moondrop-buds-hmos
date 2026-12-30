@@ -5,7 +5,7 @@ import { EncoLog } from '../spp/EncoSppClient';
 import { OppoSession } from '../spp/OppoSession';
 import { GaiaClient, GaiaLog } from '../ble/GaiaClient';
 import { appendAppLog } from '../common/AppLog';
-import { glassInsetBg, glassBlurOptions, themeCardBorder } from '../common/ImmersiveGlass';
+import { glassInsetBg, themeCardBg, cardGlassBlur, cardGlassBorder, cardGlassGradient, disabledOpacity } from '../common/ImmersiveGlass';
 import {
   DeviceBrand, EarbudDevice, DEMO_DEVICES, canonicalModelName, deviceBrand, modelNameByProductId
 } from '../common/DeviceCatalog';
@@ -60,16 +60,16 @@ export struct DeviceFindDialog {
     }
     try {
       connection.stopBluetoothDiscovery();
-    } catch (e) {}
+    } catch (e) { /* 有意忽略 */ }
     try {
       ble.stopBLEScan();
-    } catch (e) {}
+    } catch (e) { /* 有意忽略 */ }
     if (this.classicCb !== null) {
-      try { connection.off('bluetoothDeviceFind', this.classicCb); } catch (e) {}
+      try { connection.off('bluetoothDeviceFind', this.classicCb); } catch (e) { /* 有意忽略 */ }
       this.classicCb = null;
     }
     if (this.bleCb !== null) {
-      try { ble.off('BLEDeviceFind', this.bleCb); } catch (e) {}
+      try { ble.off('BLEDeviceFind', this.bleCb); } catch (e) { /* 有意忽略 */ }
       this.bleCb = null;
     }
     this.scanning = false;
@@ -333,7 +333,7 @@ export struct DeviceFindDialog {
               productId = id.toString(16).toUpperCase().padStart(6, '0');
               appendAppLog('productId=' + productId);
             }
-          } catch (e) {}
+          } catch (e) { /* 有意忽略 */ }
           // 配色号，用于自动匹配官方产品图；失败时由 OppoArtwork 按 0..7 探测
           try {
             const c: number[] = await session.request(0x010B, [], 1000);
@@ -341,7 +341,7 @@ export struct DeviceFindDialog {
               color = c[1];
               appendAppLog('color=' + color);
             }
-          } catch (e) {}
+          } catch (e) { /* 有意忽略 */ }
         } finally {
           session.close();
         }
@@ -435,7 +435,7 @@ export struct DeviceFindDialog {
                       .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                     Text((item.brand === 'oppo' ? 'OPPO 系列' : (item.brand === 'moondrop' ? '水月雨' : '暂不支持'))
                       + ' · ' + item.source)
-                      .fontSize(10).fontColor($r('app.color.text_secondary'))
+                      .fontSize(12).fontColor($r('app.color.text_secondary'))
                       .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                   }.layoutWeight(1).alignItems(HorizontalAlign.Start)
                   if (item.brand !== '') {
@@ -446,7 +446,7 @@ export struct DeviceFindDialog {
                 }
                 .width('100%').padding({ top: 10, bottom: 10 })
                 .enabled(item.brand !== '' && this.connectingId === '')
-                .opacity(item.brand === '' ? 0.45 : 1.0)
+                .opacity(disabledOpacity(item.brand !== ''))
                 .onClick(() => { this.selectDevice(item); })
               }.width('100%')
             }, (item: FindItem) => item.id)
@@ -481,9 +481,10 @@ export struct DeviceFindDialog {
     .padding({ left: 18, right: 18, top: 20, bottom: 20 })
     .borderRadius(26)
     .clip(true)
-    .backgroundBlurStyle(BlurStyle.Thick, glassBlurOptions(this.isDarkTheme))
-    .backgroundColor(this.isDarkTheme ? '#D9141820' : '#E8FFFFFF')
-    .border({ width: 1, color: themeCardBorder(this.isDarkTheme) })
+    .backgroundColor(themeCardBg(this.isDarkTheme, 3))
+    .backdropBlur(cardGlassBlur(3, false))
+    .linearGradient({ angle: 135, colors: cardGlassGradient(3, false) })
+    .border({ width: 1, color: cardGlassBorder(3, false) })
     .shadow({ radius: 24, color: '#33000000', offsetY: 8 })
   }
 }

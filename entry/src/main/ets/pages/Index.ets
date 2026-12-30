@@ -5,14 +5,14 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { EncoSppClient, BatteryCell, EncoLog } from '../spp/EncoSppClient';
 import { OppoSession, OppoPush } from '../spp/OppoSession';
-import { HdsNavigation, HdsNavigationTitleMode, ScrollEffectType, hdsMaterial } from '@kit.UIDesignKit';
-import { SegmentButton, SegmentButtonOptions, SegmentButtonTextItem, ItemRestriction } from '@kit.ArkUI';
+import { SegmentButton, SegmentButtonTextItem, ItemRestriction } from '@kit.ArkUI';
 import uiMaterial from '@ohos.arkui.uiMaterial';
 import { EqDialog } from '../dialog/EqDialog';
 import { OptionDialog } from '../dialog/OptionDialog';
 import { CaseBatteryIcon } from '../common/CaseIcon';
-import { buildOfficialNavTitleOptions } from '../common/ImmersiveGlass';
-import { GlassConfig, GlassToggle, glassBlurStyle, glassBlurOptions, glassInsetBg, themeCardBg, cardSurfaceBg, cardGlassBlur, cardGlassBorder, cardGlassGradient, themeCardBorder, pageSubColor, onBgMainColor, onBgSubColor } from '../common/ImmersiveGlass';
+import { buildOfficialNavTitleOptions, ImmersiveTopFade, TOP_BAR_SPACING, topFadeScrim, topFadeOpacity, connectionStatusColor, disabledOpacity } from '../common/ImmersiveGlass';
+import { GlassConfig, GlassToggle, cardSurfaceBg, cardGlassBlur, cardGlassBorder, cardGlassGradient, onBgMainColor, onBgSubColor } from '../common/ImmersiveGlass';
+import { GlassCard } from '../components/GlassCard';
 import { loadSettings, saveSetting, loadFeatureSwitches, saveFeatureSwitch } from '../common/SettingsStore';
 import { OppoLiveCache } from '../common/OppoLiveCache';
 import { FeatureCapability, baselineOppoCapabilities } from '../common/DeviceCapabilities';
@@ -30,8 +30,9 @@ struct Index {
   @StorageLink('wallpaper_is_light') wallpaperIsLight: boolean = true;
   @StorageLink('wallpaper_top_is_light') wallpaperTopIsLight: boolean = false;
   @StorageLink('status_bar_h') statusBarH: number = 36;
+  @State topFade: number = 0;   // 顶部渐变遮罩强度（随 Scroll 偏移）
   @StorageLink('bottom_bar_h') bottomBarH: number = 16;
-  @StorageLink('glass_level') glassLevel: number = 2;   // 全局光感档位
+  @StorageLink('glass_level') glassLevel: number = 3;   // 全局光感档位
   @State deviceName: string = 'OPPO Enco Air4 Pro';
   @State sharedId: string = 'card_oppo';
   @State imagePath: string = '';   // 自定义或官方缓存的产品图
@@ -74,7 +75,7 @@ struct Index {
   @State ancMode: number = -1;          // ANC 模式（设备实时状态，不记忆；未连接=-1不选择）
   @State selectedAnc: number[] = [];    // 降噪档位 SegmentButton 选中索引
   private segmentMaterial: uiMaterial.ImmersiveMaterial =
-    new uiMaterial.ImmersiveMaterial({ style: uiMaterial.ImmersiveStyle.REGULAR, interactive: true, colorInvert: true });
+    new uiMaterial.ImmersiveMaterial({ style: uiMaterial.ImmersiveStyle.THIN, materialColor: Color.Transparent, interactive: true, colorInvert: true, lightEffect: {} });
   @State ancSliderVal: number = 0;      // 降噪档位当前值(0-3)
   private ancPanStart: number = 0;      // 手势起始档位
   private ancButtons: ItemRestriction<SegmentButtonTextItem> = [
@@ -154,7 +155,7 @@ struct Index {
     try {
       connection.stopBluetoothDiscovery();
       connection.off('bluetoothDeviceFind', this.onDeviceFind);
-    } catch (err) {}
+    } catch (err) { /* 有意忽略 */ }
     if (this.demoMode) {
       // 演示模式不污染真实耳机的记忆设置
       this.eqSelected = this.demoSavedEq;
@@ -164,8 +165,9 @@ struct Index {
       clearInterval(this.floatTimer);
       this.floatTimer = -1;
     }
-    // 只解绑推送回调，保持应用级长连接，进出详情页不重连
+    // 只解绑推送与轮询回调，保持应用级长连接，进出详情页不重连
     OppoLiveCache.attachPush(null);
+    OppoLiveCache.detachUi();
     this.liveSession = null;
     this.liveLogger = null;
   }
@@ -221,7 +223,7 @@ struct Index {
         if (typeof params['demo'] === 'boolean') { this.demoMode = params['demo'] as boolean; }
         if (typeof params['imagePath'] === 'string') { this.imagePath = params['imagePath'] as string; }
       }
-    } catch (err) {}
+    } catch (err) { /* 有意忽略 */ }
     // 先载入可控功能基线与用户已保存的开关，保证未连接/探测失败时功能入口仍然可见
     this.initBaselineFeatures();
     if (this.demoMode) {
@@ -294,7 +296,7 @@ struct Index {
 
   /** 页面出现即载入全部可控功能与用户记忆的开关，绝不因连接失败而隐藏入口 */
   private async initBaselineFeatures(): Promise<void> {
-    const base: FeatureCapability[] = baselineOppoCapabilities();
+    const base: FeatureCapability[] = baselineOppoCapabilities(this.deviceName);
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const states: Record<string, boolean> = await loadFeatureSwitches(ctx, this.featureDevKey(), base);
     this.featureCaps = base;
@@ -311,7 +313,7 @@ struct Index {
     }
     if (eqResp.length >= 2) { confirmed.add('eq'); }
     if (gameResp.length >= 2) { confirmed.add('gameMode'); }
-    const base: FeatureCapability[] = baselineOppoCapabilities();
+    const base: FeatureCapability[] = baselineOppoCapabilities(this.deviceName);
     const detected: FeatureCapability[] = base.map((c: FeatureCapability): FeatureCapability => {
       return { key: c.key, label: c.label, defaultOn: c.defaultOn, confirmed: confirmed.has(c.key) };
     });
@@ -495,7 +497,7 @@ struct Index {
     }
     try {
       connection.off('bluetoothDeviceFind', this.onDeviceFind);
-    } catch (err) {}
+    } catch (err) { /* 有意忽略 */ }
     try {
       connection.on('bluetoothDeviceFind', this.onDeviceFind);
       connection.startBluetoothDiscovery();
@@ -532,6 +534,25 @@ struct Index {
       }
     }
   };
+
+  /**
+   * 统一 OPPO 会话借用：已有应用级长连接时直接复用，否则临时建连、用完即关。
+   * 所有一次性读写都走这里，避免同一耳机同时存在两条 RFCOMM 连接。
+   */
+  private async withSession<T>(run: (session: OppoSession, logger: EncoLog) => Promise<T>): Promise<T> {
+    const logger: EncoLog = { onLine: (line: string): void => { this.addLog(line); } };
+    const live: OppoSession | null = OppoLiveCache.getSession();
+    if (live !== null && live.isConnected()) {
+      return await run(live, logger);
+    }
+    const session: OppoSession = new OppoSession();
+    try {
+      await session.connectAny(this.deviceId, logger, 0);
+      return await run(session, logger);
+    } finally {
+      session.close();
+    }
+  }
 
   /** 连接后自动读取：一次连接内读 ANC(010C) + 电量(0106) */
   private async autoReadOnConnect(): Promise<void> {
@@ -708,63 +729,57 @@ struct Index {
       }
     }
     this.ancBusy = true;
-    const session: OppoSession = new OppoSession();
-    const logger: EncoLog = {
-      onLine: (line: string): void => {
-        this.addLog(line);
-      }
-    };
     try {
-      logger.onLine('=== ANC ' + (target < 0 ? '读取' : '设置 ' + this.ancMaskName(target)) + ' 开始 ===');
-      await session.connectAny(this.deviceId, logger, 0);
+      await this.withSession(async (session: OppoSession, logger: EncoLog): Promise<void> => {
+        logger.onLine('=== ANC ' + (target < 0 ? '读取' : '设置 ' + this.ancMaskName(target)) + ' 开始 ===');
 
-      // 先读当前状态：010C payload = 01 01，响应 payload[3..4] 为 ANC 位掩码（LE16）
-      const before: number[] = await session.request(0x010C, [0x01, 0x01], 2500);
-      const beforeMask: number = this.ancMaskOf(before);
-      // 纯读取才更新高亮；带写入操作时高亮由用户点击乐观驱动，不被回读覆盖
-      if (target < 0) {
-        this.ancMode = beforeMask;
-        this.syncAncSelection();
-      }
-      this.ancText = '当前: ' + this.ancMaskName(beforeMask);
-      logger.onLine('ANC 当前状态: ' + this.ancMaskName(beforeMask) + ' raw=' + before.join(','));
-
-      if (target >= 0) {
-        // 统一用 BudsDesk 实测的 4 字节掩码帧：[01][01][maskLo][maskHi]
-        const writePayload: number[] = [0x01, 0x01, target & 0xFF, (target >> 8) & 0xFF];
-        try {
-          const ack: number[] = await session.request(0x0404, writePayload, 2500);
-          logger.onLine('ANC 写入 ACK: status=' + (ack.length > 0 ? ack[0].toString() : '?'));
-        } catch (ackErr) {
-          logger.onLine('ANC 写入未收到 ACK（继续回读确认）');
-        }
-        // 给耳机一点时间应用设置
-        await new Promise<void>((resolve: () => void) => {
-          setTimeout(() => {
-            resolve();
-          }, 500);
-        });
-        const after: number[] = await session.request(0x010C, [0x01, 0x01], 2500);
-        const afterMask: number = this.ancMaskOf(after);
-        logger.onLine('ANC 回读状态: ' + this.ancMaskName(afterMask) + ' raw=' + after.join(','));
-        if (target === 0x80) {
-          // 智能切换：自动识别耳机实际运行的档位，高亮对应档位
-          this.ancMode = afterMask;
-          this.syncAncSelection();
-        } else if (afterMask === target || (target === 0 && afterMask === 0x08)) {
-          this.ancMode = target;
+        // 先读当前状态：010C payload = 01 01，响应 payload[3..4] 为 ANC 位掩码（LE16）
+        const before: number[] = await session.request(0x010C, [0x01, 0x01], 2500);
+        const beforeMask: number = this.ancMaskOf(before);
+        // 纯读取才更新高亮；带写入操作时高亮由用户点击乐观驱动，不被回读覆盖
+        if (target < 0) {
+          this.ancMode = beforeMask;
           this.syncAncSelection();
         }
-        // 否则保持用户点击的选中态（回读有延迟/错位）
-      }
-      this.status = 'ANC 操作完成';
+        this.ancText = '当前: ' + this.ancMaskName(beforeMask);
+        logger.onLine('ANC 当前状态: ' + this.ancMaskName(beforeMask) + ' raw=' + before.join(','));
+
+        if (target >= 0) {
+          // 统一用 BudsDesk 实测的 4 字节掩码帧：[01][01][maskLo][maskHi]
+          const writePayload: number[] = [0x01, 0x01, target & 0xFF, (target >> 8) & 0xFF];
+          try {
+            const ack: number[] = await session.request(0x0404, writePayload, 2500);
+            logger.onLine('ANC 写入 ACK: status=' + (ack.length > 0 ? ack[0].toString() : '?'));
+          } catch (ackErr) {
+            logger.onLine('ANC 写入未收到 ACK（继续回读确认）');
+          }
+          // 给耳机一点时间应用设置
+          await new Promise<void>((resolve: () => void) => {
+            setTimeout(() => {
+              resolve();
+            }, 500);
+          });
+          const after: number[] = await session.request(0x010C, [0x01, 0x01], 2500);
+          const afterMask: number = this.ancMaskOf(after);
+          logger.onLine('ANC 回读状态: ' + this.ancMaskName(afterMask) + ' raw=' + after.join(','));
+          if (target === 0x80) {
+            // 智能切换：自动识别耳机实际运行的档位，高亮对应档位
+            this.ancMode = afterMask;
+            this.syncAncSelection();
+          } else if (afterMask === target || (target === 0 && afterMask === 0x08)) {
+            this.ancMode = target;
+            this.syncAncSelection();
+          }
+          // 否则保持用户点击的选中态（回读有延迟/错位）
+        }
+        this.status = 'ANC 操作完成';
+      });
     } catch (err) {
       const e: BusinessError = err as BusinessError;
       this.status = 'ANC 失败: ' + (e.message !== undefined ? e.message : JSON.stringify(err));
       this.ancText = '失败: ' + this.status;
       this.addLog('ERROR ANC: ' + this.status);
     } finally {
-      session.close();
       this.ancBusy = false;
     }
   }
@@ -823,71 +838,69 @@ struct Index {
     }
     this.miscBusy = true;
     this.status = '读取设备信息中...';
-    const session: OppoSession = new OppoSession();
-    const logger: EncoLog = { onLine: (line: string): void => { this.addLog(line); } };
     try {
-      logger.onLine('=== 读取设备信息开始 ===');
-      await session.connectAny(this.deviceId, logger, 0);
+      await this.withSession(async (session: OppoSession, logger: EncoLog): Promise<void> => {
+        logger.onLine('=== 读取设备信息开始 ===');
 
-      // 产品 ID：payload = [status][id0][id1][id2]，小端
-      let product: string = '?';
-      try {
-        const p: number[] = await session.request(0x0103, [], 2500);
-        if (p.length >= 4) {
-          const id: number = (p[1] | (p[2] << 8) | (p[3] << 16)) >>> 0;
-          product = '0x' + id.toString(16).toUpperCase().padStart(6, '0');
-          const named: string = modelNameByProductId(product);
-          if (named !== '') {
-            this.deviceName = named;
+        // 产品 ID：payload = [status][id0][id1][id2]，小端
+        let product: string = '?';
+        try {
+          const p: number[] = await session.request(0x0103, [], 2500);
+          if (p.length >= 4) {
+            const id: number = (p[1] | (p[2] << 8) | (p[3] << 16)) >>> 0;
+            product = '0x' + id.toString(16).toUpperCase().padStart(6, '0');
+            const named: string = modelNameByProductId(product);
+            if (named !== '') {
+              this.deviceName = named;
+            }
           }
-        }
-        logger.onLine('产品ID raw=' + p.join(','));
-      } catch (err) { logger.onLine('产品ID读取失败'); }
+          logger.onLine('产品ID raw=' + p.join(','));
+        } catch (err) { logger.onLine('产品ID读取失败'); }
 
-      // 固件版本：payload = [status][ASCII...]
-      let fw: string = '?';
-      try {
-        const f: number[] = await session.request(0x0105, [], 2500);
-        let s: string = '';
-        for (let i: number = 1; i < f.length; i++) {
-          if (f[i] > 31 && f[i] < 127) {
-            s += String.fromCharCode(f[i]);
+        // 固件版本：payload = [status][ASCII...]
+        let fw: string = '?';
+        try {
+          const f: number[] = await session.request(0x0105, [], 2500);
+          let s: string = '';
+          for (let i: number = 1; i < f.length; i++) {
+            if (f[i] > 31 && f[i] < 127) {
+              s += String.fromCharCode(f[i]);
+            }
           }
-        }
-        fw = s.length > 0 ? s : '?';
-        logger.onLine('固件 raw=' + f.join(','));
-      } catch (err) { logger.onLine('固件读取失败'); }
+          fw = s.length > 0 ? s : '?';
+          logger.onLine('固件 raw=' + f.join(','));
+        } catch (err) { logger.onLine('固件读取失败'); }
 
-      // 能力位图：payload = [status][bits...]
-      let caps: string = '?';
-      try {
-        const c: number[] = await session.request(0x0100, [], 2500);
-        let h: string = '';
-        for (let i: number = 1; i < c.length && i <= 9; i++) {
-          h += (c[i] < 16 ? '0' : '') + c[i].toString(16).toUpperCase();
-        }
-        caps = h.length > 0 ? h : '空';
-        logger.onLine('能力位 raw=' + c.join(','));
-      } catch (err) { logger.onLine('能力位读取失败'); }
+        // 能力位图：payload = [status][bits...]
+        let caps: string = '?';
+        try {
+          const c: number[] = await session.request(0x0100, [], 2500);
+          let h: string = '';
+          for (let i: number = 1; i < c.length && i <= 9; i++) {
+            h += (c[i] < 16 ? '0' : '') + c[i].toString(16).toUpperCase();
+          }
+          caps = h.length > 0 ? h : '空';
+          logger.onLine('能力位 raw=' + c.join(','));
+        } catch (err) { logger.onLine('能力位读取失败'); }
 
-      // EQ 预设：payload = [status][preset]
-      let eq: string = '?';
-      try {
-        const e: number[] = await session.request(0x010F, [], 2500);
-        eq = e.length >= 2 ? this.eqName(e[1]) : '?';
-        this.eqText = eq;
-        if (e.length >= 2 && e[1] >= 0 && e[1] <= 3) { this.eqSelected = e[1]; }
-        logger.onLine('EQ raw=' + e.join(','));
-      } catch (err) { logger.onLine('EQ读取失败'); }
+        // EQ 预设：payload = [status][preset]
+        let eq: string = '?';
+        try {
+          const e: number[] = await session.request(0x010F, [], 2500);
+          eq = e.length >= 2 ? this.eqName(e[1]) : '?';
+          this.eqText = eq;
+          if (e.length >= 2 && e[1] >= 0 && e[1] <= 3) { this.eqSelected = e[1]; }
+          logger.onLine('EQ raw=' + e.join(','));
+        } catch (err) { logger.onLine('EQ读取失败'); }
 
-      this.infoText = 'ID:' + product + ' 固件:' + fw + ' 能力:' + caps;
-      this.status = '设备信息读取完成';
+        this.infoText = 'ID:' + product + ' 固件:' + fw + ' 能力:' + caps;
+        this.status = '设备信息读取完成';
+      });
     } catch (err) {
       const e: BusinessError = err as BusinessError;
       this.status = '读取失败: ' + e.message;
       this.addLog('ERROR 设备信息: ' + this.status);
     } finally {
-      session.close();
       this.miscBusy = false;
     }
   }
@@ -911,25 +924,23 @@ struct Index {
     saveSetting(this.getUIContext().getHostContext() as common.UIAbilityContext, 'k_eqSelected', v);
     if (this.busy || this.ancBusy || this.miscBusy) { return; }
     this.miscBusy = true;
-    const session: OppoSession = new OppoSession();
-    const logger: EncoLog = { onLine: (line: string): void => { this.addLog(line); } };
     try {
-      logger.onLine('=== EQ 设置 ' + this.eqName(v) + ' 开始 ===');
-      await session.connectAny(this.deviceId, logger, 0);
-      await session.request(0x0406, [v], 2500);
-      await new Promise<void>((resolve: () => void) => { setTimeout(() => { resolve(); }, 400); });
-      const after: number[] = await session.request(0x010F, [], 2500);
-      const got: number = after.length >= 2 ? after[1] : -1;
-      logger.onLine('EQ 回读=' + this.eqName(got));
-      this.eqText = got === v ? '✅ ' + this.eqName(v) : '⚠ 写入' + this.eqName(v) + ' 回读' + this.eqName(got);
-      this.eqSelected = (got >= 0 && got <= 3) ? got : v;  // 同步弹窗选中项
-      this.status = 'EQ 操作完成';
+      await this.withSession(async (session: OppoSession, logger: EncoLog): Promise<void> => {
+        logger.onLine('=== EQ 设置 ' + this.eqName(v) + ' 开始 ===');
+        await session.request(0x0406, [v], 2500);
+        await new Promise<void>((resolve: () => void) => { setTimeout(() => { resolve(); }, 400); });
+        const after: number[] = await session.request(0x010F, [], 2500);
+        const got: number = after.length >= 2 ? after[1] : -1;
+        logger.onLine('EQ 回读=' + this.eqName(got));
+        this.eqText = got === v ? '✅ ' + this.eqName(v) : '⚠ 写入' + this.eqName(v) + ' 回读' + this.eqName(got);
+        this.eqSelected = (got >= 0 && got <= 3) ? got : v;  // 同步弹窗选中项
+        this.status = 'EQ 操作完成';
+      });
     } catch (err) {
       const e: BusinessError = err as BusinessError;
       this.status = 'EQ 失败: ' + e.message;
       this.addLog('ERROR EQ: ' + this.status);
     } finally {
-      session.close();
       this.miscBusy = false;
     }
   }
@@ -944,29 +955,27 @@ struct Index {
     saveSetting(this.getUIContext().getHostContext() as common.UIAbilityContext, 'k_gameOn', on);
     if (this.busy || this.ancBusy || this.miscBusy) { return; }
     this.miscBusy = true;
-    const session: OppoSession = new OppoSession();
-    const logger: EncoLog = { onLine: (line: string): void => { this.addLog(line); } };
     try {
-      logger.onLine('=== 游戏模式 ' + (on ? '开' : '关') + ' 开始 ===');
-      await session.connectAny(this.deviceId, logger, 0);
-      await session.request(0x0403, [0x06, on ? 0x01 : 0x00], 2500);
-      await new Promise<void>((resolve: () => void) => { setTimeout(() => { resolve(); }, 400); });
-      // 回读开关：请求 id 0x06
-      const after: number[] = await session.request(0x010D, [0x01, 0x06], 2500);
-      let val: number = -1;
-      for (let i: number = 0; i + 1 < after.length; i++) {
-        if (after[i] === 0x06) { val = after[i + 1]; }
-      }
-      logger.onLine('游戏模式回读 raw=' + after.join(',') + ' val=' + val);
-      this.gameOn = (val === 1);
-      this.gameText = val < 0 ? '已写入(回读未知)' : (val === 1 ? '✅ 开' : '✅ 关');
-      this.status = '游戏模式操作完成';
+      await this.withSession(async (session: OppoSession, logger: EncoLog): Promise<void> => {
+        logger.onLine('=== 游戏模式 ' + (on ? '开' : '关') + ' 开始 ===');
+        await session.request(0x0403, [0x06, on ? 0x01 : 0x00], 2500);
+        await new Promise<void>((resolve: () => void) => { setTimeout(() => { resolve(); }, 400); });
+        // 回读开关：请求 id 0x06
+        const after: number[] = await session.request(0x010D, [0x01, 0x06], 2500);
+        let val: number = -1;
+        for (let i: number = 0; i + 1 < after.length; i++) {
+          if (after[i] === 0x06) { val = after[i + 1]; }
+        }
+        logger.onLine('游戏模式回读 raw=' + after.join(',') + ' val=' + val);
+        this.gameOn = (val === 1);
+        this.gameText = val < 0 ? '已写入(回读未知)' : (val === 1 ? '✅ 开' : '✅ 关');
+        this.status = '游戏模式操作完成';
+      });
     } catch (err) {
       const e: BusinessError = err as BusinessError;
       this.status = '游戏模式失败: ' + e.message;
       this.addLog('ERROR 游戏模式: ' + this.status);
     } finally {
-      session.close();
       this.miscBusy = false;
     }
   }
@@ -974,36 +983,30 @@ struct Index {
   /** 通用 OPPO 只读探测：无响应返回空数组，原始帧写入日志 */
   private async oppoRead(cmd: number, payload: number[], timeoutMs: number = 1500): Promise<number[]> {
     if (this.demoMode || this.deviceId === '') { return []; }
-    const session: OppoSession = new OppoSession();
-    const logger: EncoLog = { onLine: (line: string): void => { this.addLog(line); } };
     try {
-      logger.onLine('=== 探测读 0x' + cmd.toString(16).padStart(4, '0') + ' ===');
-      await session.connectAny(this.deviceId, logger, 0);
-      return await session.request(cmd, payload, timeoutMs);
+      return await this.withSession(async (session: OppoSession, logger: EncoLog): Promise<number[]> => {
+        logger.onLine('=== 探测读 0x' + cmd.toString(16).padStart(4, '0') + ' ===');
+        return await session.request(cmd, payload, timeoutMs);
+      });
     } catch (err) {
-      logger.onLine('探测 0x' + cmd.toString(16).padStart(4, '0') + ' 无响应');
+      this.addLog('探测 0x' + cmd.toString(16).padStart(4, '0') + ' 无响应');
       return [];
-    } finally {
-      session.close();
     }
   }
 
   /** 通用 OPPO 写入探测：收到响应返回 true，失败记录日志 */
   private async oppoWrite(cmd: number, payload: number[], timeoutMs: number = 1500): Promise<boolean> {
     if (this.demoMode || this.deviceId === '') { return false; }
-    const session: OppoSession = new OppoSession();
-    const logger: EncoLog = { onLine: (line: string): void => { this.addLog(line); } };
     try {
-      logger.onLine('=== 探测写 0x' + cmd.toString(16).padStart(4, '0') + ' ===');
-      await session.connectAny(this.deviceId, logger, 0);
-      const resp: number[] = await session.request(cmd, payload, timeoutMs);
-      logger.onLine('探测写响应: ' + resp.join(' '));
-      return true;
+      return await this.withSession(async (session: OppoSession, logger: EncoLog): Promise<boolean> => {
+        logger.onLine('=== 探测写 0x' + cmd.toString(16).padStart(4, '0') + ' ===');
+        const resp: number[] = await session.request(cmd, payload, timeoutMs);
+        logger.onLine('探测写响应: ' + resp.join(' '));
+        return true;
+      });
     } catch (err) {
-      logger.onLine('探测写 0x' + cmd.toString(16).padStart(4, '0') + ' 无响应');
+      this.addLog('探测写 0x' + cmd.toString(16).padStart(4, '0') + ' 无响应');
       return false;
-    } finally {
-      session.close();
     }
   }
 
@@ -1098,11 +1101,18 @@ struct Index {
       if (this.deviceId === '') { this.status = '请先配对耳机'; return; }
     }
     this.miscBusy = true;
-    const session: OppoSession = new OppoSession();
+    let session: OppoSession = new OppoSession();
     const logger: EncoLog = { onLine: (line: string): void => { this.addLog(line); } };
     try {
-      logger.onLine('=== 开启实时同步 ===');
-      await session.connectAny(this.deviceId, logger, 0);
+      // 已有应用级长连接时直接复用，避免同一耳机开出第二条 RFCOMM
+      const live: OppoSession | null = OppoLiveCache.getSession();
+      if (live !== null && live.isConnected()) {
+        session = live;
+        logger.onLine('=== 复用长连接开启实时同步 ===');
+      } else {
+        logger.onLine('=== 开启实时同步 ===');
+        await session.connectAny(this.deviceId, logger, 0);
+      }
       // 读支持的事件列表
       let codes: number[] = [];
       try {
@@ -1149,7 +1159,9 @@ struct Index {
       this.applyBatteryPayload(b);
     } catch (err) {
       const e: BusinessError = err as BusinessError;
-      session.close();
+      if (session !== OppoLiveCache.getSession()) {
+        session.close();
+      }
       this.status = '实时同步失败: ' + e.message;
       this.addLog('ERROR 同步: ' + this.status);
     } finally {
@@ -1216,30 +1228,356 @@ struct Index {
       .margin({ top: 16, bottom: 8 })
   }
 
-  /** 降噪圆钮：官方双态图标（蓝=选中/灰=未选中），按下缩放反馈 */
-  @Builder ModeButton(label: string, grayIcon: Resource, blueIcon: Resource,
-    selected: boolean, pressed: boolean, onClick: () => void) {
-    Button() {
-      Column() {
-        Image(selected ? blueIcon : grayIcon)
-          .width(72).height(72).objectFit(ImageFit.Contain)
-          .scale({ x: pressed ? 0.82 : 1.0, y: pressed ? 0.82 : 1.0 })
-          .animation({ duration: 160, curve: Curve.EaseOut })
-        Text(label).fontSize(13).margin({ top: 8 })
+  @Builder
+  ProductBatteryBlock() {
+      // 产品图：一镜到底共享元素（自定义 / 官方图优先，否则内置图）
+      if (this.imagePath !== '') {
+        Image(this.imagePath)
+          .width(280).height(228).objectFit(ImageFit.Contain)
+          .margin({ bottom: 4 })
+          .sharedTransition(this.sharedId, { duration: 400, curve: Curve.Friction })
+      } else {
+        Image($r('app.media.enco_product'))
+          .width(280).height(228).objectFit(ImageFit.Contain)
+          .margin({ bottom: 4 })
+          .sharedTransition(this.sharedId, { duration: 400, curve: Curve.Friction })
       }
-    }
-    .layoutWeight(1).height(120)
-    .buttonStyle(selected ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.NORMAL)
-    .onClick(onClick)
+      Text(this.imagePath !== '' ? '恢复默认图' : '更换产品图')
+        .fontSize(12).fontColor(this.subColor())
+        .width('100%').textAlign(TextAlign.Center)
+        .margin({ bottom: 8 })
+        .onClick(() => { this.changeProductImage(); })
+
+      // 连接状态 + 电量（左耳 L / 右耳 R / 充电仓 图标，三格独立显示）
+      Column() {
+        Row() {
+          Text('连接状态').fontSize(16).fontColor(this.cardPrimary())
+          Blank()
+          Text('• ' + this.connectedText).fontSize(12)
+            .fontColor(connectionStatusColor(this.connectedText === '已连接', this.isDarkTheme))
+        }.width('100%').margin({ bottom: 12 })
+        Row() {
+          // 左耳
+          Column() {
+            Text(this.leftVal).fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.cardPrimary())
+              .height(30).maxLines(1)
+            Row() {
+              Text('L').fontSize(12).fontColor(this.subColor()).textAlign(TextAlign.Center)
+            }.width('100%').height(20).justifyContent(FlexAlign.Center).margin({ top: 4 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Center)
+          Column().width(1).height(44).backgroundColor(this.cardDivider())
+          // 右耳
+          Column() {
+            Text(this.rightVal).fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.cardPrimary())
+              .height(30).maxLines(1)
+            Row() {
+              Text('R').fontSize(12).fontColor(this.subColor()).textAlign(TextAlign.Center)
+            }.width('100%').height(20).justifyContent(FlexAlign.Center).margin({ top: 4 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Center)
+          Column().width(1).height(44).backgroundColor(this.cardDivider())
+          // 充电仓（矢量图标）
+          Column() {
+            Text(this.caseVal).fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.cardPrimary())
+              .height(30).maxLines(1)
+            Row() {
+              CaseBatteryIcon({ color: this.subColor() })
+            }.width('100%').height(20).justifyContent(FlexAlign.Center).margin({ top: 4 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Center)
+        }.width('100%').alignItems(VerticalAlign.Center)
+      }
+      .width('100%').padding(16).borderRadius(18)
+      .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
+      .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
+      .linearGradient({ angle: 135, colors: cardGlassGradient(this.glassLevel, this.wallpaperPath !== '') })
+      .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
+      .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
+        color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
+      .scale({ x: this.pressScale('battery'), y: this.pressScale('battery') })
+      .brightness(this.pressBright('battery'))
+      .animation({ duration: 160, curve: Curve.EaseOut })
+      .onTouch((e: TouchEvent) => { this.onCardTouch('battery', e); })
+      .margin({ bottom: 10 })
   }
 
-  /** 音效档位胶囊（选中高亮） */
-  @Builder Chip(text: string, active: boolean, onClick: () => void) {
-    Button(text)
-      .fontSize(12)
-      .padding({ left: 16, right: 16 })
-      .buttonStyle(active ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.NORMAL)
-      .onClick(onClick)
+  @Builder
+  FeatureSwitchBlock() {
+    // 本型号功能开关入口：新增耳机按实际支持逐项开启，不照搬 Air4 Pro
+    GlassCard({
+      dark: this.isDarkTheme, level: this.glassLevel, hasWallpaper: this.wallpaperPath !== '',
+      wallpaperIsLight: this.wallpaperIsLight, radius: 18, padLeft: 0, padRight: 0, padTop: 0, padBottom: 0,
+      onTap: (): void => { this.openFeatureDialog(); }
+    }) {
+      Row() {
+        Text('功能开关').fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.cardPrimary())
+        Blank()
+        Text(this.featureCaps.length === 0 ? '连接后自动识别' :
+          ('已识别 ' + this.featureCaps.length + ' 项 · 已开启 ' +
+            this.featureCaps.filter((c: FeatureCapability) => this.isFeatureOn(c.key)).length.toString() + ' 项'))
+          .fontSize(12).fontColor($r('app.color.accent')).maxLines(1)
+        SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([$r('app.color.accent')])
+          .margin({ left: 2 })
+      }.width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 })
+    }
+  }
+
+  @Builder
+  AncBlock() {
+      // 声音（官方样式：标题 + 三个立体圆钮）
+      if (this.isFeatureOn('anc')) {
+      this.GroupLabel('声音')
+      Column() {
+        Row() {
+          Text('降噪效果').fontSize(16).fontColor(this.cardPrimary())
+        }.width('100%').margin({ bottom: 16 })
+        // 三个模式按钮内联：直接读 this.ancMode，确保 @State 变化必然刷新高亮
+        Row() {
+          // 关闭
+          Column() {
+            Image(this.ancMode === 0x00 ? $r('app.media.ic_off_blue') : $r('app.media.ic_off_glyph_gray'))
+              .width(60).height(60).objectFit(ImageFit.Contain)
+              .scale({ x: this.pressedMode === 0 ? 0.82 : 1.0, y: this.pressedMode === 0 ? 0.82 : 1.0 })
+              .animation({ duration: 160, curve: Curve.EaseOut })
+            Text('关闭').fontSize(13)
+              .fontColor(this.ancMode === 0x00 ? $r('app.color.accent') : $r('app.color.text_secondary'))
+              .margin({ top: 8 })
+          }.layoutWeight(1).enabled(this.connectedText === '已连接')
+          .opacity(disabledOpacity(this.connectedText === '已连接'))
+          .onClick(() => { this.pressFeedback(0, 0x00); })
+          // 降噪
+          Column() {
+            Image((this.ancMode === 0x10 || this.ancMode === 0x20 || this.ancMode === 0x40 || this.ancMode === 0x80)
+              ? $r('app.media.ic_anc_blue') : $r('app.media.ic_anc_glyph_gray'))
+              .width(60).height(60).objectFit(ImageFit.Contain)
+              .scale({ x: this.pressedMode === 1 ? 0.82 : 1.0, y: this.pressedMode === 1 ? 0.82 : 1.0 })
+              .animation({ duration: 160, curve: Curve.EaseOut })
+            Text('降噪').fontSize(13)
+              .fontColor((this.ancMode === 0x10 || this.ancMode === 0x20 || this.ancMode === 0x40 || this.ancMode === 0x80)
+                ? $r('app.color.accent') : $r('app.color.text_secondary'))
+              .margin({ top: 8 })
+          }.layoutWeight(1).enabled(this.connectedText === '已连接')
+          .opacity(disabledOpacity(this.connectedText === '已连接'))
+          .onClick(() => { this.pressFeedback(1, 0x80); })
+          // 通透
+          Column() {
+            Image(this.ancMode === 0x04 ? $r('app.media.ic_trans_blue') : $r('app.media.ic_trans_glyph_gray'))
+              .width(60).height(60).objectFit(ImageFit.Contain)
+              .scale({ x: this.pressedMode === 2 ? 0.82 : 1.0, y: this.pressedMode === 2 ? 0.82 : 1.0 })
+              .animation({ duration: 160, curve: Curve.EaseOut })
+            Text('通透').fontSize(13)
+              .fontColor(this.ancMode === 0x04 ? $r('app.color.accent') : $r('app.color.text_secondary'))
+              .margin({ top: 8 })
+          }.layoutWeight(1).enabled(this.connectedText === '已连接')
+          .opacity(disabledOpacity(this.connectedText === '已连接'))
+          .onClick(() => { this.pressFeedback(2, 0x04); })
+        }.width('100%')
+        // 仅在降噪档位（或尚未读取）时显示；关闭/通透时隐藏
+        if (this.isFeatureOn('ancLevel') && (this.ancMode === -1 || this.ancMode === 0x10 ||
+            this.ancMode === 0x20 || this.ancMode === 0x40 || this.ancMode === 0x80)) {
+          Row() {
+            Text('降噪档位').fontSize(14).fontColor(this.subColor())
+          }.width('100%').margin({ top: 16, bottom: 8 })
+          Row() {
+            Text('当前: ' + (this.connectedText !== '已连接' ? '未连接' : (this.ancMode >= 0 ? this.ancLevelName(this.ancSliderVal) : '未选择'))).fontSize(14)
+              .fontColor(this.cardPrimary()).layoutWeight(1)
+            Text('选择 ›').fontSize(12).fontColor($r('app.color.accent'))
+          }.width('100%').padding(14).margin({ bottom: 10 }).borderRadius(12)
+          .backgroundColor(this.cardPrimary() === '#FFFFFF' ? '#1AFFFFFF' : 'rgba(0,0,0,0.05)')
+                          .enabled(this.connectedText === '已连接')
+          .opacity(disabledOpacity(this.connectedText === '已连接'))
+          .onClick(() => { this.ancDialogController.open(); })
+        }
+      }
+      .width('100%').padding(16).borderRadius(18)
+      .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
+      .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
+      .linearGradient({ angle: 135, colors: cardGlassGradient(this.glassLevel, this.wallpaperPath !== '') })
+      .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
+      .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
+        color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
+      .scale({ x: this.pressScale('sound'), y: this.pressScale('sound') })
+      .brightness(this.pressBright('sound'))
+      .animation({ duration: 160, curve: Curve.EaseOut })
+      .onTouch((e: TouchEvent) => { this.onCardTouch('sound', e); })
+      }
+  }
+
+  @Builder
+  AudioBlock() {
+      // 音效（官方样式：列表行 + 展开选择）
+      if (this.isFeatureOn('eq') || this.isFeatureOn('gameMode')) {
+      this.GroupLabel('音效')
+      Column() {
+        // Enco Master 调音行（点击打开官方自定义弹窗）
+        if (this.isFeatureOn('eq')) {
+        Row() {
+          Text('Enco Master 调音').fontSize(16).fontColor(this.cardPrimary())
+          Blank()
+          Text(this.eqText + ' ›').fontSize(14).fontColor(this.subColor())
+        }.width('100%').padding({ top: 12, bottom: 12 })
+        .enabled(this.connectedText === '已连接')
+        .opacity(disabledOpacity(this.connectedText === '已连接'))
+        .onClick(() => {
+          // 打开前同步当前选中项，避免弹窗显示与实际不符
+          if (this.eqText.includes('低音')) { this.eqSelected = 1; }
+          else if (this.eqText.includes('人声')) { this.eqSelected = 2; }
+          else { this.eqSelected = 0; }
+          this.eqDialogController.open();
+        })
+        }
+        if (this.isFeatureOn('eq') && this.isFeatureOn('gameMode')) {
+          Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 8, bottom: 8 })
+        }
+        // 游戏模式行（官方 Toggle 开关）
+        if (this.isFeatureOn('gameMode')) {
+        Row() {
+          Text('游戏模式').fontSize(16).fontColor(this.cardPrimary())
+          Blank()
+          GlassToggle({ isOn: this.connectedText === '已连接' && this.gameOn,
+            enabled2: this.connectedText === '已连接',
+            onChange2: (isOn: boolean): void => { this.setGame(isOn); } })
+        }.width('100%').padding({ top: 12, bottom: 12 })
+        }
+      }
+      .width('100%').padding(16).borderRadius(18)
+      .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
+      .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
+      .linearGradient({ angle: 135, colors: cardGlassGradient(this.glassLevel, this.wallpaperPath !== '') })
+      .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
+      .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
+        color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
+      .scale({ x: this.pressScale('audio'), y: this.pressScale('audio') })
+      .brightness(this.pressBright('audio'))
+      .animation({ duration: 160, curve: Curve.EaseOut })
+      .onTouch((e: TouchEvent) => { this.onCardTouch('audio', e); })
+      }
+  }
+
+  @Builder
+  DeviceInfoBlock() {
+      // 设备信息 + 电量刷新（0x0103 / 0x0105 / 0x0100 / 0x0106），样式与「音效」卡完全一致
+      if (this.isFeatureOn('deviceInfo')) {
+      this.GroupLabel('设备信息')
+      Column() {
+        Row() {
+          Text('产品与固件').fontSize(16).fontColor(this.cardPrimary())
+          Blank()
+          Text(this.infoText === '未读取' ? '读取 ›' : (this.infoText + ' ›'))
+            .fontSize(14).fontColor(this.subColor())
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1).textAlign(TextAlign.End).margin({ left: 8 })
+        }.width('100%').padding({ top: 12, bottom: 12 })
+        .enabled(this.connectedText === '已连接')
+        .opacity(disabledOpacity(this.connectedText === '已连接'))
+        .onClick(() => { this.readDeviceInfo(); })
+        Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 8, bottom: 8 })
+        Row() {
+          Text('刷新电量').fontSize(16).fontColor(this.cardPrimary())
+          Blank()
+          Text('L / R / 充电仓 ›').fontSize(14).fontColor(this.subColor())
+        }.width('100%').padding({ top: 12, bottom: 12 })
+        .enabled(this.connectedText === '已连接')
+        .opacity(disabledOpacity(this.connectedText === '已连接'))
+        .onClick(() => { this.queryBattery(); })
+      }
+      .width('100%').padding(16).borderRadius(18)
+      .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
+      .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
+      .linearGradient({ angle: 135, colors: cardGlassGradient(this.glassLevel, this.wallpaperPath !== '') })
+      .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
+      .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
+        color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
+      .scale({ x: this.pressScale('info'), y: this.pressScale('info') })
+      .brightness(this.pressBright('info'))
+      .animation({ duration: 160, curve: Curve.EaseOut })
+      .onTouch((e: TouchEvent) => { this.onCardTouch('info', e); })
+      }
+  }
+
+  @Builder
+  RealtimeSyncBlock() {
+      // 实时同步：0200 读事件 → 0205 订阅 → 0204 推送自动刷新电量/ANC
+      if (this.isFeatureOn('realtimeSync')) {
+      this.GroupLabel('实时同步')
+      Column() {
+        Row() {
+          Column() {
+            Text('实时同步').fontSize(16).fontColor(this.cardPrimary())
+            Text(this.syncText).fontSize(12).fontColor(this.subColor()).margin({ top: 3 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          GlassToggle({ isOn: this.syncOn, enabled2: this.connectedText === '已连接',
+            onChange2: (on: boolean): void => {
+              if (on) { this.startSync(); } else { this.stopSync(); }
+            } })
+        }.width('100%').padding({ top: 12, bottom: 12 })
+      }
+      .width('100%').padding(16).borderRadius(18)
+      .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
+      .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
+      .linearGradient({ angle: 135, colors: cardGlassGradient(this.glassLevel, this.wallpaperPath !== '') })
+      .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
+      .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
+        color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
+      }
+  }
+
+  @Builder
+  MoreFeaturesBlock() {
+      // 更多功能（协议探测）：样式与「音效」卡一致，按真实回包判定支持
+      if (this.isFeatureOn('wearDetect') || this.isFeatureOn('touchControl') || this.isFeatureOn('dualDevice')) {
+      this.GroupLabel('更多功能（协议探测）')
+      Column() {
+        if (this.isFeatureOn('wearDetect')) {
+          Row() {
+            Column() {
+              Text('佩戴检测').fontSize(16).fontColor(this.cardPrimary())
+              Text(this.wearState).fontSize(12).fontColor(this.subColor()).margin({ top: 3 })
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            Text('探测 ›').fontSize(13).fontColor($r('app.color.accent'))
+          }.width('100%').padding({ top: 12, bottom: 12 })
+          .onClick(() => { this.probeWearDetect(); })
+        }
+        if (this.isFeatureOn('wearDetect') && (this.isFeatureOn('touchControl') || this.isFeatureOn('dualDevice'))) {
+          Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 8, bottom: 8 })
+        }
+        if (this.isFeatureOn('touchControl')) {
+          Row() {
+            Column() {
+              Text('耳机操控').fontSize(16).fontColor(this.cardPrimary())
+              Text(this.touchState).fontSize(12).fontColor(this.subColor()).margin({ top: 3 })
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            Text('探测 ›').fontSize(13).fontColor($r('app.color.accent')).padding({ left: 8 })
+              .onClick(() => { this.probeTouchControl(); })
+            GlassToggle({ isOn: this.touchOn, enabled2: this.connectedText === '已连接',
+              onChange2: (on: boolean): void => { this.setTouchControl(on); } })
+          }.width('100%').padding({ top: 12, bottom: 12 })
+        }
+        if (this.isFeatureOn('touchControl') && this.isFeatureOn('dualDevice')) {
+          Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 8, bottom: 8 })
+        }
+        if (this.isFeatureOn('dualDevice')) {
+          Row() {
+            Column() {
+              Text('双设备连接').fontSize(16).fontColor(this.cardPrimary())
+              Text(this.dualState).fontSize(12).fontColor(this.subColor()).margin({ top: 3 })
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            Text('探测 ›').fontSize(13).fontColor($r('app.color.accent')).padding({ left: 8 })
+              .onClick(() => { this.probeDualDevice(); })
+            GlassToggle({ isOn: this.dualOn, enabled2: this.connectedText === '已连接',
+              onChange2: (on: boolean): void => { this.setDualDevice(on); } })
+          }.width('100%').padding({ top: 12, bottom: 12 })
+        }
+      }
+      .width('100%').padding(16).borderRadius(18)
+      .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
+      .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
+      .linearGradient({ angle: 135, colors: cardGlassGradient(this.glassLevel, this.wallpaperPath !== '') })
+      .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
+      .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
+        color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
+      }
   }
 
   build() {
@@ -1268,346 +1606,28 @@ struct Index {
         Scroll(this.scroller) {
           Column() {
 
-            // 产品图：一镜到底共享元素（自定义 / 官方图优先，否则内置图）
-            if (this.imagePath !== '') {
-              Image(this.imagePath)
-                .width(280).height(228).objectFit(ImageFit.Contain)
-                .margin({ bottom: 4 })
-                .sharedTransition(this.sharedId, { duration: 400, curve: Curve.Friction })
-            } else {
-              Image($r('app.media.enco_product'))
-                .width(280).height(228).objectFit(ImageFit.Contain)
-                .margin({ bottom: 4 })
-                .sharedTransition(this.sharedId, { duration: 400, curve: Curve.Friction })
-            }
-            Text(this.imagePath !== '' ? '恢复默认图' : '更换产品图')
-              .fontSize(11).fontColor(this.subColor())
-              .width('100%').textAlign(TextAlign.Center)
-              .margin({ bottom: 8 })
-              .onClick(() => { this.changeProductImage(); })
+            this.ProductBatteryBlock();
 
-            // 连接状态 + 电量（左耳 L / 右耳 R / 充电仓 图标，三格独立显示）
-            Column() {
-              Row() {
-                Text('连接状态').fontSize(16).fontColor(this.cardPrimary())
-                Blank()
-                Text('• ' + this.connectedText).fontSize(12).fontColor($r('app.color.accent'))
-              }.width('100%').margin({ bottom: 12 })
-              Row() {
-                // 左耳
-                Column() {
-                  Text(this.leftVal).fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.cardPrimary())
-                    .height(30).maxLines(1)
-                  Row() {
-                    Text('L').fontSize(12).fontColor(this.subColor()).textAlign(TextAlign.Center)
-                  }.width('100%').height(20).justifyContent(FlexAlign.Center).margin({ top: 4 })
-                }.layoutWeight(1).alignItems(HorizontalAlign.Center)
-                Column().width(1).height(44).backgroundColor(this.cardDivider())
-                // 右耳
-                Column() {
-                  Text(this.rightVal).fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.cardPrimary())
-                    .height(30).maxLines(1)
-                  Row() {
-                    Text('R').fontSize(12).fontColor(this.subColor()).textAlign(TextAlign.Center)
-                  }.width('100%').height(20).justifyContent(FlexAlign.Center).margin({ top: 4 })
-                }.layoutWeight(1).alignItems(HorizontalAlign.Center)
-                Column().width(1).height(44).backgroundColor(this.cardDivider())
-                // 充电仓（矢量图标）
-                Column() {
-                  Text(this.caseVal).fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.cardPrimary())
-                    .height(30).maxLines(1)
-                  Row() {
-                    CaseBatteryIcon({ color: this.subColor() })
-                  }.width('100%').height(20).justifyContent(FlexAlign.Center).margin({ top: 4 })
-                }.layoutWeight(1).alignItems(HorizontalAlign.Center)
-              }.width('100%').alignItems(VerticalAlign.Center)
-            }
-            .width('100%').padding(16).borderRadius(18)
-            .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-            .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
-            .linearGradient({ angle: 135, colors: [
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[0][0], 0],
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[1][0], 1]
-            ] })
-            .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
-            .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
-              color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
-            .scale({ x: this.pressScale('battery'), y: this.pressScale('battery') })
-            .brightness(this.pressBright('battery'))
-            .animation({ duration: 160, curve: Curve.EaseOut })
-            .onTouch((e: TouchEvent) => { this.onCardTouch('battery', e); })
-            .margin({ bottom: 10 })
+            this.FeatureSwitchBlock();
 
-            // 本型号功能开关入口：新增耳机按实际支持逐项开启，不照搬 Air4 Pro
-            Row() {
-              Text('功能开关（' + this.deviceName + '）').fontSize(14).fontColor(this.cardPrimary())
-                .layoutWeight(1)
-              Text(this.featureCaps.length === 0 ? '连接后自动识别 ›' :
-                ('已识别 ' + this.featureCaps.length + ' 项 · 已开启 ' +
-                  this.featureCaps.filter((c: FeatureCapability) => this.isFeatureOn(c.key)).length.toString() + ' 项 ›'))
-                .fontSize(12).fontColor($r('app.color.accent'))
-            }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 10 })
-            .onClick(() => { this.openFeatureDialog(); })
+            this.AncBlock();
 
-            // 声音（官方样式：标题 + 三个立体圆钮）
-            this.GroupLabel('声音')
-            if (this.isFeatureOn('anc')) {
-            Column() {
-              Row() {
-                Text('降噪效果').fontSize(16).fontColor(this.cardPrimary())
-              }.width('100%').margin({ bottom: 16 })
-              // 三个模式按钮内联：直接读 this.ancMode，确保 @State 变化必然刷新高亮
-              Row() {
-                // 关闭
-                Column() {
-                  Image(this.ancMode === 0x00 ? $r('app.media.ic_off_blue') : $r('app.media.ic_off_glyph_gray'))
-                    .width(60).height(60).objectFit(ImageFit.Contain)
-                    .scale({ x: this.pressedMode === 0 ? 0.82 : 1.0, y: this.pressedMode === 0 ? 0.82 : 1.0 })
-                    .animation({ duration: 160, curve: Curve.EaseOut })
-                  Text('关闭').fontSize(13)
-                    .fontColor(this.ancMode === 0x00 ? $r('app.color.accent') : $r('app.color.text_secondary'))
-                    .margin({ top: 8 })
-                }.layoutWeight(1).enabled(this.connectedText === '已连接')
-                .opacity(this.connectedText === '已连接' ? 1.0 : 0.4)
-                .onClick(() => { this.pressFeedback(0, 0x00); })
-                // 降噪
-                Column() {
-                  Image((this.ancMode === 0x10 || this.ancMode === 0x20 || this.ancMode === 0x40 || this.ancMode === 0x80)
-                    ? $r('app.media.ic_anc_blue') : $r('app.media.ic_anc_glyph_gray'))
-                    .width(60).height(60).objectFit(ImageFit.Contain)
-                    .scale({ x: this.pressedMode === 1 ? 0.82 : 1.0, y: this.pressedMode === 1 ? 0.82 : 1.0 })
-                    .animation({ duration: 160, curve: Curve.EaseOut })
-                  Text('降噪').fontSize(13)
-                    .fontColor((this.ancMode === 0x10 || this.ancMode === 0x20 || this.ancMode === 0x40 || this.ancMode === 0x80)
-                      ? $r('app.color.accent') : $r('app.color.text_secondary'))
-                    .margin({ top: 8 })
-                }.layoutWeight(1).enabled(this.connectedText === '已连接')
-                .opacity(this.connectedText === '已连接' ? 1.0 : 0.4)
-                .onClick(() => { this.pressFeedback(1, 0x80); })
-                // 通透
-                Column() {
-                  Image(this.ancMode === 0x04 ? $r('app.media.ic_trans_blue') : $r('app.media.ic_trans_glyph_gray'))
-                    .width(60).height(60).objectFit(ImageFit.Contain)
-                    .scale({ x: this.pressedMode === 2 ? 0.82 : 1.0, y: this.pressedMode === 2 ? 0.82 : 1.0 })
-                    .animation({ duration: 160, curve: Curve.EaseOut })
-                  Text('通透').fontSize(13)
-                    .fontColor(this.ancMode === 0x04 ? $r('app.color.accent') : $r('app.color.text_secondary'))
-                    .margin({ top: 8 })
-                }.layoutWeight(1).enabled(this.connectedText === '已连接')
-                .opacity(this.connectedText === '已连接' ? 1.0 : 0.4)
-                .onClick(() => { this.pressFeedback(2, 0x04); })
-              }.width('100%')
-              // 仅在降噪档位（或尚未读取）时显示；关闭/通透时隐藏
-              if (this.isFeatureOn('ancLevel') && (this.ancMode === -1 || this.ancMode === 0x10 ||
-                  this.ancMode === 0x20 || this.ancMode === 0x40 || this.ancMode === 0x80)) {
-                Row() {
-                  Text('降噪档位').fontSize(14).fontColor(this.subColor())
-                }.width('100%').margin({ top: 16, bottom: 8 })
-                Row() {
-                  Text('当前: ' + (this.connectedText !== '已连接' ? '未连接' : (this.ancMode >= 0 ? this.ancLevelName(this.ancSliderVal) : '未选择'))).fontSize(14)
-                    .fontColor(this.cardPrimary()).layoutWeight(1)
-                  Text('选择 ›').fontSize(12).fontColor($r('app.color.accent'))
-                }.width('100%').padding(14).margin({ bottom: 10 }).borderRadius(12)
-                .backgroundColor(this.cardPrimary() === '#FFFFFF' ? '#1AFFFFFF' : 'rgba(0,0,0,0.05)')
-                                .enabled(this.connectedText === '已连接')
-                .opacity(this.connectedText === '已连接' ? 1.0 : 0.4)
-                .onClick(() => { this.ancDialogController.open(); })
-              }
-            }
-            .width('100%').padding(16).borderRadius(18)
-            .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-            .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
-            .linearGradient({ angle: 135, colors: [
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[0][0], 0],
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[1][0], 1]
-            ] })
-            .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
-            .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
-              color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
-            .scale({ x: this.pressScale('sound'), y: this.pressScale('sound') })
-            .brightness(this.pressBright('sound'))
-            .animation({ duration: 160, curve: Curve.EaseOut })
-            .onTouch((e: TouchEvent) => { this.onCardTouch('sound', e); })
-            }
+            this.AudioBlock();
 
-            // 音效（官方样式：列表行 + 展开选择）
-            this.GroupLabel('音效')
-            Column() {
-              // Enco Master 调音行（点击打开官方自定义弹窗）
-              if (this.isFeatureOn('eq')) {
-              Row() {
-                Text('Enco Master 调音').fontSize(16).fontColor(this.cardPrimary())
-                Blank()
-                Text(this.eqText + ' ›').fontSize(14).fontColor(this.subColor())
-              }.width('100%').padding({ top: 12, bottom: 12 })
-              .enabled(this.connectedText === '已连接')
-              .opacity(this.connectedText === '已连接' ? 1.0 : 0.4)
-              .onClick(() => {
-                // 打开前同步当前选中项，避免弹窗显示与实际不符
-                if (this.eqText.includes('低音')) { this.eqSelected = 1; }
-                else if (this.eqText.includes('人声')) { this.eqSelected = 2; }
-                else { this.eqSelected = 0; }
-                this.eqDialogController.open();
-              })
-              }
-              if (this.isFeatureOn('eq') && this.isFeatureOn('gameMode')) {
-                Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 8, bottom: 8 })
-              }
-              // 游戏模式行（官方 Toggle 开关）
-              if (this.isFeatureOn('gameMode')) {
-              Row() {
-                Text('游戏模式').fontSize(16).fontColor(this.cardPrimary())
-                Blank()
-                GlassToggle({ isOn: this.connectedText === '已连接' && this.gameOn,
-                  enabled2: this.connectedText === '已连接',
-                  onChange2: (isOn: boolean): void => { this.setGame(isOn); } })
-              }.width('100%').padding({ top: 12, bottom: 12 })
-              }
-            }
-            .width('100%').padding(16).borderRadius(18)
-            .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-            .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
-            .linearGradient({ angle: 135, colors: [
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[0][0], 0],
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[1][0], 1]
-            ] })
-            .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
-            .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
-              color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
-            .scale({ x: this.pressScale('audio'), y: this.pressScale('audio') })
-            .brightness(this.pressBright('audio'))
-            .animation({ duration: 160, curve: Curve.EaseOut })
-            .onTouch((e: TouchEvent) => { this.onCardTouch('audio', e); })
+            this.DeviceInfoBlock();
 
-            // 设备信息 + 电量刷新（0x0103 / 0x0105 / 0x0100 / 0x0106），样式与「音效」卡完全一致
-            if (this.isFeatureOn('deviceInfo')) {
-            this.GroupLabel('设备信息')
-            Column() {
-              Row() {
-                Text('产品与固件').fontSize(16).fontColor(this.cardPrimary())
-                Blank()
-                Text(this.infoText === '未读取' ? '读取 ›' : (this.infoText + ' ›'))
-                  .fontSize(14).fontColor(this.subColor())
-                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1).textAlign(TextAlign.End).margin({ left: 8 })
-              }.width('100%').padding({ top: 12, bottom: 12 })
-              .onClick(() => { this.readDeviceInfo(); })
-              Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 8, bottom: 8 })
-              Row() {
-                Text('刷新电量').fontSize(16).fontColor(this.cardPrimary())
-                Blank()
-                Text('L / R / 充电仓 ›').fontSize(14).fontColor(this.subColor())
-              }.width('100%').padding({ top: 12, bottom: 12 })
-              .onClick(() => { this.queryBattery(); })
-            }
-            .width('100%').padding(16).borderRadius(18)
-            .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-            .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
-            .linearGradient({ angle: 135, colors: [
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[0][0], 0],
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[1][0], 1]
-            ] })
-            .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
-            .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
-              color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
-            .scale({ x: this.pressScale('info'), y: this.pressScale('info') })
-            .brightness(this.pressBright('info'))
-            .animation({ duration: 160, curve: Curve.EaseOut })
-            .onTouch((e: TouchEvent) => { this.onCardTouch('info', e); })
-            }
+            this.RealtimeSyncBlock();
 
-            // 实时同步：0200 读事件 → 0205 订阅 → 0204 推送自动刷新电量/ANC
-            if (this.isFeatureOn('realtimeSync')) {
-            this.GroupLabel('实时同步')
-            Column() {
-              Row() {
-                Column() {
-                  Text('实时同步').fontSize(16).fontColor(this.cardPrimary())
-                  Text(this.syncText).fontSize(11).fontColor(this.subColor()).margin({ top: 3 })
-                }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-                GlassToggle({ isOn: this.syncOn, enabled2: true,
-                  onChange2: (on: boolean): void => {
-                    if (on) { this.startSync(); } else { this.stopSync(); }
-                  } })
-              }.width('100%').padding({ top: 12, bottom: 12 })
-            }
-            .width('100%').padding(16).borderRadius(18)
-            .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-            .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
-            .linearGradient({ angle: 135, colors: [
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[0][0], 0],
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[1][0], 1]
-            ] })
-            .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
-            .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
-              color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
-            }
-
-            // 更多功能（协议探测）：样式与「音效」卡一致，按真实回包判定支持
-            if (this.isFeatureOn('wearDetect') || this.isFeatureOn('touchControl') || this.isFeatureOn('dualDevice')) {
-            this.GroupLabel('更多功能（协议探测）')
-            Column() {
-              if (this.isFeatureOn('wearDetect')) {
-                Row() {
-                  Column() {
-                    Text('佩戴检测').fontSize(16).fontColor(this.cardPrimary())
-                    Text(this.wearState).fontSize(11).fontColor(this.subColor()).margin({ top: 3 })
-                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-                  Text('探测 ›').fontSize(14).fontColor(this.subColor())
-                }.width('100%').padding({ top: 12, bottom: 12 })
-                .onClick(() => { this.probeWearDetect(); })
-              }
-              if (this.isFeatureOn('wearDetect') && (this.isFeatureOn('touchControl') || this.isFeatureOn('dualDevice'))) {
-                Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 8, bottom: 8 })
-              }
-              if (this.isFeatureOn('touchControl')) {
-                Row() {
-                  Column() {
-                    Text('耳机操控').fontSize(16).fontColor(this.cardPrimary())
-                    Text(this.touchState).fontSize(11).fontColor(this.subColor()).margin({ top: 3 })
-                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-                  Text('探测 ›').fontSize(14).fontColor(this.subColor()).padding({ left: 8 })
-                    .onClick(() => { this.probeTouchControl(); })
-                  GlassToggle({ isOn: this.touchOn, enabled2: true,
-                    onChange2: (on: boolean): void => { this.setTouchControl(on); } })
-                }.width('100%').padding({ top: 12, bottom: 12 })
-              }
-              if (this.isFeatureOn('touchControl') && this.isFeatureOn('dualDevice')) {
-                Column().width('100%').height(1).backgroundColor(this.cardDivider()).margin({ top: 8, bottom: 8 })
-              }
-              if (this.isFeatureOn('dualDevice')) {
-                Row() {
-                  Column() {
-                    Text('双设备连接').fontSize(16).fontColor(this.cardPrimary())
-                    Text(this.dualState).fontSize(11).fontColor(this.subColor()).margin({ top: 3 })
-                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-                  Text('探测 ›').fontSize(14).fontColor(this.subColor()).padding({ left: 8 })
-                    .onClick(() => { this.probeDualDevice(); })
-                  GlassToggle({ isOn: this.dualOn, enabled2: true,
-                    onChange2: (on: boolean): void => { this.setDualDevice(on); } })
-                }.width('100%').padding({ top: 12, bottom: 12 })
-              }
-            }
-            .width('100%').padding(16).borderRadius(18)
-            .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.glassLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-            .backdropBlur(cardGlassBlur(this.glassLevel, this.wallpaperPath !== ''))
-            .linearGradient({ angle: 135, colors: [
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[0][0], 0],
-              [cardGlassGradient(this.glassLevel, this.wallpaperPath !== '')[1][0], 1]
-            ] })
-            .border({ width: GlassConfig.get(this.glassLevel).borderWidth, color: cardGlassBorder(this.glassLevel, this.wallpaperPath !== '') })
-            .shadow({ radius: GlassConfig.get(this.glassLevel).shadowRadius,
-              color: GlassConfig.get(this.glassLevel).shadowColor, offsetY: 4 })
-            }
+            this.MoreFeaturesBlock();
 
             // 日志已统一挪到主页「日志」Tab，本页不再显示
           }
-          .width('100%').padding({ left: 16, right: 16, bottom: 56 + this.bottomBarH + 20 })
+          .width('100%').padding({ left: 16, right: 16, top: TOP_BAR_SPACING, bottom: this.bottomBarH + 28 })
         }
         .width('100%').height('100%').scrollBar(BarState.Off)
+        .onDidScroll(() => {
+          this.topFade = topFadeOpacity(Math.max(0, this.scroller.currentOffset().yOffset), this.glassLevel);
+        })
       }
       .title(this.deviceName, buildOfficialNavTitleOptions(
         this.glassLevel, this.isDarkTheme, this.wallpaperPath !== '', this.wallpaperTopIsLight))
@@ -1621,6 +1641,11 @@ struct Index {
       .backgroundColor(Color.Transparent)
       .padding({ top: this.statusBarH + 8 })
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+      ImmersiveTopFade({
+        topHeight: this.statusBarH + TOP_BAR_SPACING + 12,
+        scrim: topFadeScrim(this.isDarkTheme, this.wallpaperPath !== '', this.wallpaperTopIsLight),
+        ratio: this.topFade
+      })
     }
     .width('100%').height('100%')
     .onTouch((e: TouchEvent) => {

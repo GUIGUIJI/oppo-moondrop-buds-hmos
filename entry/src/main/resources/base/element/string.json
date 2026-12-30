@@ -31,6 +31,30 @@
     {
       "name": "widget_desc",
       "value": "桌面实时查看耳机电量，点击连接并刷新"
+    },
+    {
+      "name": "widget_small_name",
+      "value": "设备电量（小）"
+    },
+    {
+      "name": "widget_small_desc",
+      "value": "桌面小卡片快速查看左右耳电量，点击连接并刷新"
+    },
+    {
+      "name": "widget_glass_name",
+      "value": "设备电量（光感）"
+    },
+    {
+      "name": "widget_glass_desc",
+      "value": "光感卡片：透出桌面壁纸并随壁纸明暗自动反色"
+    },
+    {
+      "name": "widget_small_glass_name",
+      "value": "设备电量（2×2 光感）"
+    },
+    {
+      "name": "widget_small_glass_desc",
+      "value": "2×2 光感小卡片：透出桌面壁纸并随壁纸明暗自动反色"
     }
   ]
 }

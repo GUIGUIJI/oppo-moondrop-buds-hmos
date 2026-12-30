@@ -222,7 +222,7 @@ export class NineEcaClient {
           try {
             await this.device.setCharacteristicChangeIndication(ch, true);
             this.log('✓ 指示 ' + ch.characteristicUuid);
-          } catch (e2) {}
+          } catch (e2) { /* 有意忽略 */ }
         }
       }
     }

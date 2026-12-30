@@ -2,14 +2,7 @@ import { socket } from '@kit.ConnectivityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { EncoLog } from './EncoSppClient';
 import { ConnectionArbiter, isBtStackError } from '../common/ConnectionArbiter';
-
-/** OPOv1 帧 */
-interface OppoFrame {
-  cmd: number;
-  seq: number;
-  payload: number[];
-  raw: number[];
-}
+import { OppoFrame, OppoParseResult, extractOppoFrame } from '../common/PureProto';
 
 /** 推送帧（耳机主动上报，cmd 无 0x8000 位） */
 export interface OppoPush {
@@ -52,6 +45,8 @@ export class OppoSession {
   private static readonly CANDIDATE_TIMEOUT_MS: number = 2500;
   /** 全部候选总预算（ms） */
   private static readonly TOTAL_TIMEOUT_MS: number = 12000;
+  /** 接收缓冲上限（字节）：异常帧不得让缓冲无限增长 */
+  private static readonly MAX_RX_BYTES: number = 8192;
 
   private socketId: number = -1;
   private rx: number[] = [];
@@ -127,7 +122,7 @@ export class OppoSession {
         socket.sppConnect(deviceId, options, (err: BusinessError, id: number) => {
           if (settled) {
             // 超时后才回来的连接立即释放，避免句柄泄漏
-            try { socket.sppCloseClientSocket(id); } catch (e) {}
+            try { socket.sppCloseClientSocket(id); } catch (e) { /* 有意忽略 */ }
             return;
           }
           settled = true;
@@ -201,76 +196,24 @@ export class OppoSession {
     }
   }
 
-  /** sppRead 分片/粘包累积，按 varint LEN 切帧 */
+  /** sppRead 分片/粘包累积；切帧与重同步规则在 common/PureProto.extractOppoFrame */
   private onData(data: ArrayBuffer): void {
     const view: Uint8Array = new Uint8Array(data);
     for (let i: number = 0; i < view.length; i++) {
       this.rx.push(view[i]);
     }
-    while (true) {
-      const start: number = this.rx.indexOf(0xAA);
-      if (start < 0) {
-        this.rx = [];
+    if (this.rx.length > OppoSession.MAX_RX_BYTES) {
+      // 缓冲溢出说明上游持续给了无法成帧的垃圾，丢弃最旧数据重新同步
+      this.rx.splice(0, this.rx.length - 1024);
+    }
+    while (this.rx.length > 0) {
+      const r: OppoParseResult = extractOppoFrame(this.rx);
+      this.rx = r.rest;
+      if (r.frame === null) {
         break;
       }
-      if (start > 0) {
-        this.rx.splice(0, start);
-        continue;
-      }
-      const frame: OppoFrame | null = this.parseOne();
-      if (frame === null) {
-        break;
-      }
-      this.onFrame(frame);
+      this.onFrame(r.frame);
     }
-  }
-
-  private parseOne(): OppoFrame | null {
-    let i: number = 1;
-    let len: number = 0;
-    let shift: number = 0;
-    while (true) {
-      if (i >= this.rx.length) {
-        return null;
-      }
-      const b: number = this.rx[i];
-      i++;
-      len |= (b & 0x7F) << shift;
-      shift += 7;
-      if ((b & 0x80) === 0) {
-        break;
-      }
-      if (shift > 21) {
-        this.rx.splice(0, i);
-        return null;
-      }
-    }
-    const total: number = i + len;
-    if (this.rx.length < total || len < 7) {
-      return null;
-    }
-    const ctrl: number = this.rx[i];
-    const fragBits: number = ctrl & 0x03;
-    const innerStart: number = i + 2 + (fragBits === 0 ? 0 : 1);
-    if (innerStart + 5 > total) {
-      this.rx.splice(0, total);
-      return null;
-    }
-    const cmd: number = this.rx[innerStart] | (this.rx[innerStart + 1] << 8);
-    const seq: number = this.rx[innerStart + 2];
-    const plen: number = this.rx[innerStart + 3] | (this.rx[innerStart + 4] << 8);
-    if (innerStart + 5 + plen > total) {
-      this.rx.splice(0, total);
-      return null;
-    }
-    const frame: OppoFrame = {
-      cmd: cmd,
-      seq: seq,
-      payload: this.rx.slice(innerStart + 5, innerStart + 5 + plen),
-      raw: this.rx.slice(0, total)
-    };
-    this.rx.splice(0, total);
-    return frame;
   }
 
   private onFrame(frame: OppoFrame): void {

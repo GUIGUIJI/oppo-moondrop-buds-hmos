@@ -3,46 +3,26 @@ import { uiMaterial, TextModifier } from '@kit.ArkUI';
 // ============================================================
 // 沉浸光感档位：0=关闭 1=轻 2=中 3=强（PersistentStorage 持久化）
 // ============================================================
-PersistentStorage.persistProp('glass_level', 2);
+export const GLASS_LEVEL: number = 3;
+/** 统一材质厚度：THIN 为官方推荐的底部悬浮栏/搜索框样式，通透与折射扭曲兼顾（ULTRA_THIN 折射最弱） */
+export const GLASS_STYLE: uiMaterial.ImmersiveStyle = uiMaterial.ImmersiveStyle.THIN;
+
+PersistentStorage.persistProp('glass_level', GLASS_LEVEL);
+// 光感档位已取消：强制覆盖旧版本持久化的 0~2 档，全应用固定最高档
+AppStorage.setOrCreate('glass_level', GLASS_LEVEL);
 PersistentStorage.persistProp('dark_theme', true);
 PersistentStorage.persistProp('wallpaper_is_light', true);
 PersistentStorage.persistProp('wallpaper_top_is_light', false);
 
-/** 正文卡片毛玻璃档位：对应光感 0~3（关闭/轻/中/强），保持通透不使用乳白 Thick */
-export function glassBlurStyle(level: number): BlurStyle {
-  return level >= 2 ? BlurStyle.Regular : BlurStyle.Thin;
-}
-
-/** 系统毛玻璃参数：colorMode 锁定玻璃亮暗色调，不随壁纸平均色跑偏 */
-export function glassBlurOptions(dark: boolean): BackgroundBlurStyleOptions {
-  return {
-    colorMode: dark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT,
-    adaptiveColor: AdaptiveColor.DEFAULT
-  };
-}
-
 /** 玻璃叠色（22%~35% 透明，壁纸和毛玻璃自然透出；光感关闭时用高不透明度兜底） */
-export function themeCardBg(dark: boolean, level: number): string {
-  if (level <= 0) { return dark ? '#E61A1E26' : '#F2FFFFFF'; }
-  if (dark) {
-    return level === 1 ? '#33141A24' : (level === 2 ? '#47121822' : '#59121822');
-  }
-  return level === 1 ? '#38FFFFFF' : (level === 2 ? '#40FFFFFF' : '#4DFFFFFF');
-}
-
-/** 玻璃边缘高光 */
-export function themeCardBorder(dark: boolean): string {
-  return dark ? '#38FFFFFF' : '#B8FFFFFF';
+export function themeCardBg(dark: boolean, _level: number): string {
+  // 固定最高通透档：深色 17% 墨蓝 / 浅色 18% 白
+  return dark ? '#2B121620' : '#2EFFFFFF';
 }
 
 /** 玻璃内嵌小行底色（低 alpha 不挡模糊） */
 export function glassInsetBg(dark: boolean): string {
-  return dark ? '#24FFFFFF' : '#1A000000';
-}
-
-/** 卡片内副文字：深底浅灰 / 浅底深灰 */
-export function pageSubColor(dark: boolean): string {
-  return dark ? '#C8CDD6' : '#5A5E66';
+  return dark ? '#1AFFFFFF' : '#14000000';
 }
 
 /** 直接压在壁纸/页面底色上的主文字颜色 */
@@ -57,275 +37,31 @@ export function onBgSubColor(hasWallpaper: boolean, wallpaperIsLight: boolean, d
   return dark ? '#C8CDD6' : '#5A5E66';
 }
 
-/** 单档位完整视觉参数（透色优先，冷白极低 alpha） */
+/** 最高通透档的卡片视觉参数（档位已取消，仅保留一份） */
 export interface GlassLevelConfig {
-  style: uiMaterial.ImmersiveStyle;
-  blurRadius: number;
-  bgColor: string;          // 薄透底：极低 alpha 冷白，绝不乳白厚盖
-  topLight: string;         // 左上镜面高光（小范围、快衰减）
-  bottomShade: string;      // 右下冷色暗角（玻璃厚度）
-  baseBorder: string;       // 低透明基础边框
-  edgeLight: string;        // 顶/左高光细线
-  shadowNear: string;       // 近距接触阴影
-  shadowFar: string;        // 远距扩散阴影
-  spotRadius: number;       // 跟手光斑半径
-  spotCore: string;         // 光斑亮核
-  spotHalo: string;         // 光斑散射晕
-  // 兼容别名（页面样式链仍用这些字段名）
-  gradStart: string;
-  gradEnd: string;
-  borderWidth: number;
-  borderColor: string;
-  shadowRadius: number;
-  shadowColor: string;
-  interactive: boolean;
-  useLightEffect: boolean;
+  blurRadius: number;       // 无壁纸时的背景模糊半径
+  gradStart: string;        // 135° 高光渐变起点
+  gradEnd: string;          // 135° 高光渐变终点
+  borderWidth: number;      // 卡片描边宽度
+  borderColor: string;      // 无壁纸时的描边色
+  shadowRadius: number;     // 投影半径
+  shadowColor: string;      // 投影颜色
 }
 
-/** 全局档位配置 */
+/** 全局档位配置：始终返回最高通透档 */
 export class GlassConfig {
-  static readonly LEVELS: GlassLevelConfig[] = [
-    // 0 关闭：纯半透明，无模糊无光斑无高光
-    {
-      style: uiMaterial.ImmersiveStyle.THIN, blurRadius: 0,
-      bgColor: '#12F5F7FA', topLight: '#00FFFFFF', bottomShade: '#00FFFFFF',
-      baseBorder: '#14FFFFFF', edgeLight: '#00FFFFFF',
-      shadowNear: '#0F000000', shadowFar: '#00000000',
-      spotRadius: 0, spotCore: '#00FFFFFF', spotHalo: '#00FFFFFF',
-      gradStart: '#00FFFFFF', gradEnd: '#00FFFFFF', borderWidth: 1, borderColor: '#14FFFFFF', shadowRadius: 6, shadowColor: '#0F000000',
-      interactive: false, useLightEffect: false
-    },
-    // 1 轻：极低模糊、极淡透底、弱边缘高光、无光斑
-    {
-      style: uiMaterial.ImmersiveStyle.ULTRA_THIN, blurRadius: 6,
-      bgColor: '#10F2F7FF', topLight: '#14FFFFFF', bottomShade: '#0A0A2E5A',
-      baseBorder: '#18FFFFFF', edgeLight: '#33FFFFFF',
-      shadowNear: '#14000000', shadowFar: '#0A000000',
-      spotRadius: 0, spotCore: '#00FFFFFF', spotHalo: '#00FFFFFF',
-      gradStart: '#14FFFFFF', gradEnd: '#00FFFFFF', borderWidth: 1, borderColor: '#18FFFFFF', shadowRadius: 10, shadowColor: '#14000000',
-      interactive: false, useLightEffect: false
-    },
-    // 2 中：中模糊 + 通透透色 + 左上镜面高光 + 清晰顶边 + 柔和光斑
-    {
-      style: uiMaterial.ImmersiveStyle.THIN, blurRadius: 12,
-      bgColor: '#14F4F8FF', topLight: '#2EFFFFFF', bottomShade: '#12123A6E',
-      baseBorder: '#1FFFFFFF', edgeLight: '#7AFFFFFF',
-      shadowNear: '#1C000000', shadowFar: '#14000000',
-      spotRadius: 120, spotCore: '#3DFFFFFF', spotHalo: '#12BFE6FF',
-      gradStart: '#2EFFFFFF', gradEnd: '#00FFFFFF', borderWidth: 1, borderColor: '#1FFFFFFF', shadowRadius: 18, shadowColor: '#1C000000',
-      interactive: true, useLightEffect: true
-    },
-    // 3 强：不加厚白底，增强折射/边缘高光/光斑亮核+散射晕/层次阴影/暗角
-    {
-      style: uiMaterial.ImmersiveStyle.REGULAR, blurRadius: 16,
-      bgColor: '#16F3F8FF', topLight: '#4DFFFFFF', bottomShade: '#1E143C86',
-      baseBorder: '#2BFFFFFF', edgeLight: '#CFFFFFFF',
-      shadowNear: '#26000000', shadowFar: '#1E000000',
-      spotRadius: 200, spotCore: '#8CFFFFFF', spotHalo: '#2AC8F0FF',
-      gradStart: '#4DFFFFFF', gradEnd: '#00FFFFFF', borderWidth: 1, borderColor: '#2BFFFFFF', shadowRadius: 26, shadowColor: '#26000000',
-      interactive: true, useLightEffect: true
-    }
-  ];
+  private static readonly CARD: GlassLevelConfig = {
+    blurRadius: 16,
+    gradStart: '#1FFFFFFF',
+    gradEnd: '#00FFFFFF',
+    borderWidth: 1,
+    borderColor: '#2BFFFFFF',
+    shadowRadius: 26,
+    shadowColor: '#26000000'
+  };
 
-  static get(level: number): GlassLevelConfig {
-    const i: number = Math.max(0, Math.min(3, Math.round(level)));
-    return GlassConfig.LEVELS[i];
-  }
-
-  static material(level: number): uiMaterial.ImmersiveMaterial {
-    const c = GlassConfig.get(level);
-    const opts: uiMaterial.ImmersiveOptions = {
-      style: c.style,
-      materialColor: Color.Transparent,
-      colorInvert: true,
-      applyShadow: true,
-      interactive: c.interactive
-    };
-    if (c.useLightEffect) {
-      opts.lightEffect = { color: '#FFFFFF' };
-    }
-    return new uiMaterial.ImmersiveMaterial(opts);
-  }
-}
-
-// ============================================================
-// 沉浸光感卡片：多层光学结构 + @BuilderParam + 跟手光斑
-// ============================================================
-@Component
-export struct ImmersiveGlassCard {
-  @BuilderParam content: () => void = this.defaultContent;
-  @StorageLink('glass_level') glassLevel: number = 2;
-  @Prop cardPadding: Length = 16;
-  @Prop radius: Length = 18;
-  @Prop useMaterial: boolean = true;
-  @State spotX: number = 0;
-  @State spotY: number = 0;
-  @State spotAlpha: number = 0;
-
-  @Builder defaultContent() {
-    Column() {}
-  }
-
-  private get cfg(): GlassLevelConfig {
-    return GlassConfig.get(this.glassLevel);
-  }
-
-  private onSpotTouch(e: TouchEvent): void {
-    if (this.glassLevel < 2 || this.cfg.spotRadius <= 0) { return; }
-    const t = e.touches[0];
-    if (t === undefined) {
-      this.getUIContext().animateTo({ duration: 300, curve: Curve.EaseOut }, () => { this.spotAlpha = 0; });
-      return;
-    }
-    const x: number = px2vp(t.x);
-    const y: number = px2vp(t.y);
-    this.getUIContext().animateTo({ duration: 80, curve: Curve.Linear }, () => {
-      this.spotX = x;
-      this.spotY = y;
-      this.spotAlpha = 1;
-    });
-  }
-
-  build() {
-    Stack() {
-      // 1) 官方沉浸材质（系统折射/光效）
-      if (this.useMaterial && this.glassLevel > 0) {
-        Column().width('100%').height('100%').borderRadius(this.radius)
-          .systemMaterial(GlassConfig.material(this.glassLevel))
-      }
-      // 2) 薄透底 + 实时模糊（透色，不乳白）
-      Column().width('100%').height('100%').borderRadius(this.radius)
-        .backgroundColor(this.cfg.bgColor)
-        .backdropBlur(this.cfg.blurRadius)
-      // 3) 左上方向性镜面高光（小范围、快衰减）
-      if (this.glassLevel > 0) {
-        Column().width('100%').height('100%').borderRadius(this.radius)
-          .linearGradient({
-            angle: 135,
-            colors: [[this.cfg.topLight, 0], ['#00FFFFFF', 0.42], ['#00FFFFFF', 1]]
-          })
-      }
-      // 4) 右下冷色暗角（玻璃厚度/底部压暗）
-      if (this.glassLevel >= 2) {
-        Column().width('100%').height('100%').borderRadius(this.radius)
-          .linearGradient({
-            angle: 315,
-            colors: [['#00FFFFFF', 0], ['#00FFFFFF', 0.6], [this.cfg.bottomShade, 1]]
-          })
-      }
-      // 5) 跟手光斑：亮核 + 散射晕（强档双层）
-      if (this.glassLevel >= 2 && this.cfg.spotRadius > 0) {
-        Column().width('100%').height('100%').borderRadius(this.radius)
-          .radialGradient({
-            center: [`${this.spotX}vp`, `${this.spotY}vp`],
-            radius: `${this.cfg.spotRadius}vp`,
-            colors: [
-              [this.cfg.spotCore, 0],
-              [this.cfg.spotHalo, 0.28],
-              ['#00FFFFFF', 1]
-            ]
-          })
-          .opacity(this.spotAlpha)
-          .hitTestBehavior(HitTestMode.Transparent)
-      }
-      // 6) 顶/左高光细线（玻璃折射边，替代均匀白描边）
-      if (this.glassLevel > 0) {
-        Column()
-          .width('100%').height(1)
-          .linearGradient({
-            angle: 90,
-            colors: [[this.cfg.edgeLight, 0], [this.cfg.edgeLight, 0.35], ['#00FFFFFF', 1]]
-          })
-          .alignSelf(ItemAlign.Start)
-      }
-      // 7) 内容
-      Column() { this.content() }
-        .width('100%').height('100%')
-        .padding(this.cardPadding)
-    }
-    .width('100%')
-    .borderRadius(this.radius)
-    .clip(true)
-    .border({ width: 1, color: this.cfg.baseBorder })
-    .shadow({ radius: 10, color: this.cfg.shadowNear, offsetX: 0, offsetY: 2 })
-    .shadow({ radius: 28, color: this.cfg.shadowFar, offsetX: 0, offsetY: 10 })
-    .onTouch((e: TouchEvent) => { this.onSpotTouch(e); })
-  }
-}
-
-// ============================================================
-// 光感胶囊：内部条/操作区
-// ============================================================
-@Component
-export struct ImmersiveGlassPill {
-  @BuilderParam content: () => void = this.defaultContent;
-  @StorageLink('glass_level') glassLevel: number = 2;
-  @Prop radius: Length = 18;
-  @Prop active: boolean = false;
-  @Prop useMaterial: boolean = true;
-  @Builder defaultContent() { Column() {} }
-  private get cfg(): GlassLevelConfig { return GlassConfig.get(this.glassLevel); }
-
-  build() {
-    Stack() {
-      if (this.useMaterial && this.glassLevel > 0) {
-        Column().width('100%').height('100%').borderRadius(this.radius)
-          .systemMaterial(GlassConfig.material(this.glassLevel))
-      }
-      Column().width('100%').height('100%').borderRadius(this.radius)
-        .backgroundColor(this.cfg.bgColor)
-        .backdropBlur(this.cfg.blurRadius)
-      if (this.glassLevel > 0) {
-        Column().width('100%').height('100%').borderRadius(this.radius)
-          .linearGradient({ angle: 135, colors: [[this.cfg.topLight, 0], ['#00FFFFFF', 0.55], ['#00FFFFFF', 1]] })
-      }
-      Column() { this.content() }.width('100%').height('100%')
-    }
-    .width('100%').borderRadius(this.radius).clip(true)
-    .border({ width: 1, color: this.cfg.baseBorder })
-  }
-}
-
-// ============================================================
-// 彩色玻璃按钮：扫描/一键读取/高增益选中态（不再死平实心蓝）
-// ============================================================
-@Component
-export struct GlassButton {
-  @Prop label: string = '';
-  @StorageLink('glass_level') glassLevel: number = 2;
-  @StorageLink('dark_theme') darkTheme: boolean = true;
-  @Prop active: boolean = false;          // 选中/强调（蓝玻璃）
-  @Prop enabled2: boolean = true;
-  @Prop height2: number = 40;
-  @Prop fontSize2: number = 13;
-  onTap: () => void = () => {};
-
-  build() {
-    Stack() {
-      // 半透明饱和蓝底（强调态）或随主题的玻璃底（普通态）
-      Column().width('100%').height('100%').borderRadius(20)
-        .backgroundColor(this.active ? '#E62E7CF6' : (this.darkTheme ? '#2EFFFFFF' : '#E6FFFFFF'))
-        .backdropBlur(this.glassLevel > 0 ? (this.glassLevel >= 2 ? 12 : 6) : 0)
-      if (this.glassLevel > 0) {
-        // 左上高光
-        Column().width('100%').height('100%').borderRadius(20)
-          .linearGradient({
-            angle: 135,
-            colors: [[this.active ? '#66FFFFFF' : '#20FFFFFF', 0], ['#00FFFFFF', 0.5], ['#00FFFFFF', 1]]
-          })
-      }
-      Text(this.label)
-        .fontSize(this.fontSize2)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.active || this.darkTheme ? '#FFFFFF' : '#1A1A1A')
-    }
-    .width('100%').height(this.height2)
-    .borderRadius(20).clip(true)
-    .border({ width: 1, color: this.active ? '#55B8D8FF' : '#1FFFFFFF' })
-    .shadow({ radius: this.active ? 14 : 6, color: this.active ? '#442E7CF6' : '#18000000', offsetY: 3 })
-    .opacity(this.enabled2 ? 1.0 : 0.4)
-    .enabled(this.enabled2)
-    .onClick(() => { this.onTap(); })
+  static get(_level: number): GlassLevelConfig {
+    return GlassConfig.CARD;
   }
 }
 
@@ -334,7 +70,7 @@ export struct GlassButton {
 // ============================================================
 @Component
 export struct GlassToggle {
-  @StorageLink('glass_level') glassLevel: number = 2;
+  @StorageLink('glass_level') glassLevel: number = GLASS_LEVEL;
   @Prop isOn: boolean = false;
   @Prop enabled2: boolean = true;
   onChange2: (value: boolean) => void = () => {};
@@ -342,36 +78,24 @@ export struct GlassToggle {
   build() {
     Toggle({ type: ToggleType.Switch, isOn: this.isOn })
       .selectedColor('#CC2E7CF6')
-      .switchStyle({ pointColor: Color.White, unselectedColor: '#663A3A42' })
+      .switchStyle({ pointColor: Color.White, unselectedColor: '#668E8E93' })
       .shadow({ radius: 8, color: this.isOn ? '#442E7CF6' : '#22000000', offsetY: 2 })
       .enabled(this.enabled2)
-      .opacity(this.enabled2 ? 1.0 : 0.4)
+      .opacity(disabledOpacity(this.enabled2))
       .onChange((v: boolean) => { this.onChange2(v); })
   }
 }
 
-/** 副文字统一提亮（可读白/浅灰，替代发灰的 secondary_on_glass_dark） */
-export class GlassText {
-  static readonly SUB: string = '#D8DEE9';   // 副文字：浅灰白，清晰可读
-  static readonly MAIN: string = '#FFFFFF';  // 主文字：纯白
-}
-
 /** 官方沉浸光感材质（仅限托管区域使用）：Navigation 标题栏与横向 Tabs 底部 TabBar */
-export function officialNavMaterial(level: number): uiMaterial.Material {
-  if (!uiMaterial.isImmersiveMaterialSupported() || level <= 0) {
-    return uiMaterial.Material.empty;
-  }
-  const style: uiMaterial.ImmersiveStyle = level >= 3
-    ? uiMaterial.ImmersiveStyle.ULTRA_THIN
-    : uiMaterial.ImmersiveStyle.THIN;
+function officialNavMaterial(_level: number): uiMaterial.Material {
+  // 校验机型支持已按需求移除：统一 GLASS_STYLE（THIN），材质底色全透明，光效/形变/阴影全开
   const opts: uiMaterial.ImmersiveOptions = {
-    style: style,
-    interactive: level >= 2,
-    colorInvert: false
+    style: GLASS_STYLE,
+    interactive: true,
+    colorInvert: false,
+    applyShadow: true,
+    lightEffect: {}
   };
-  if (level >= 2) {
-    opts.lightEffect = {};
-  }
   return new uiMaterial.ImmersiveMaterial(opts);
 }
 
@@ -382,10 +106,8 @@ export function cardSurfaceBg(dark: boolean, level: number,
     // 默认纯色主题：保持干净表面色，不加厚重遮罩
     return themeCardBg(dark, level);
   }
-  // 自定义壁纸（含明暗不均彩色壁纸）统一深色玻璃 + 白字高对比：
-  // 光感档位只调模糊强度与通透度，任何档位都不降低文字对比度
-  if (level <= 0) { return '#D6121620'; }
-  return level === 1 ? '#B3121620' : (level === 2 ? '#C3121620' : '#D3121620');
+  // 最高通透档：壁纸模式下只铺 18% 墨蓝薄纱，主要靠模糊与边框维持可读
+  return '#2E121620';
 }
 
 /** 卡片高斯模糊半径：内容区不在官方托管范围，降级近似用更强模糊（30~34vp） */
@@ -396,7 +118,7 @@ export function cardGlassBlur(level: number, hasWallpaper: boolean): number {
 
 /** 卡片边缘高光：壁纸模式取柔和 1vp 内描边，形成玻璃边缘光感而不冲淡文字 */
 export function cardGlassBorder(level: number, hasWallpaper: boolean): string {
-  return hasWallpaper ? '#4DFFFFFF' : GlassConfig.get(level).borderColor;
+  return hasWallpaper ? '#59FFFFFF' : GlassConfig.get(level).borderColor;
 }
 
 /** 卡片渐变高光：壁纸模式仅保留极轻左上高光，避免把深色玻璃洗白 */
@@ -404,7 +126,7 @@ export function cardGlassGradient(level: number, hasWallpaper: boolean): Array<[
   if (!hasWallpaper) {
     return [[GlassConfig.get(level).gradStart, 0], [GlassConfig.get(level).gradEnd, 1]];
   }
-  return [['#24FFFFFF', 0], ['#00FFFFFF', 1]];
+  return [['#1FFFFFFF', 0], ['#00FFFFFF', 1]];
 }
 
 /** 标题栏文字色：壁纸模式按顶部明暗反色，默认主题按深浅色反色 */
@@ -431,20 +153,71 @@ export class NavTitleColorModifier extends TextModifier {
 export function buildOfficialNavTitleOptions(level: number, dark: boolean,
   hasWallpaper: boolean = false, wallpaperTopIsLight: boolean = false): NavigationTitleOptions {
   const titleModifier = new NavTitleColorModifier(navTitleColor(hasWallpaper, wallpaperTopIsLight, dark));
-  if (uiMaterial.isImmersiveMaterialSupported() && level > 0) {
+  try {
+    // STACK：标题栏悬浮，滚动内容从栏下经过，官方材质才有东西可模糊
     const opts: NavigationTitleOptions = {
-      barStyle: BarStyle.STANDARD,
+      barStyle: BarStyle.STACK,
       systemMaterial: officialNavMaterial(level),
       mainTitleModifier: titleModifier
     };
     return opts;
+  } catch (e) {
+    // 极端兜底：材质构造失败时才退透明底 + 细模糊
+    const fallback: NavigationTitleOptions = {
+      barStyle: BarStyle.STACK,
+      backgroundColor: Color.Transparent,
+      backgroundBlurStyle: BlurStyle.Thin,
+      mainTitleModifier: titleModifier
+    };
+    return fallback;
   }
-  // 降级近似，非完整沉浸光感（设备不支持沉浸光感或用户关闭光感档位时启用）
-  const fallback: NavigationTitleOptions = {
-    barStyle: BarStyle.STANDARD,
-    backgroundColor: dark ? '#B3141820' : '#B8FFFFFF',
-    backgroundBlurStyle: BlurStyle.Thin,
-    mainTitleModifier: titleModifier
-  };
-  return fallback;
+}
+
+/** 标题栏下方内容需要留出的顶部偏移（标题栏 56 + 8 间距） */
+export const TOP_BAR_SPACING: number = 64;
+
+/** 禁用态统一透明度：保留形状与轨道可辨，不再压到几乎看不见 */
+export function disabledOpacity(enabled: boolean): number {
+  return enabled ? 1.0 : 0.62;
+}
+
+/** 连接状态语义色：已连接绿、未连接次级灰（蓝色留给可点击操作） */
+export function connectionStatusColor(connected: boolean, dark: boolean): string {
+  if (connected) { return '#30C95B'; }
+  return dark ? '#9AA3B2' : '#6B7280';
+}
+
+/** 顶部渐变遮罩基色：浅色壁纸用白，其余用深色，默认主题跟随明暗 */
+export function topFadeScrim(dark: boolean, hasWallpaper: boolean, wallpaperTopIsLight: boolean): string {
+  if (hasWallpaper) { return wallpaperTopIsLight ? '#F5F7FB' : '#0B0D14'; }
+  return dark ? '#0B0D14' : '#EFF3FF';
+}
+
+/** 顶部渐变三停靠点：顶实 -> 半透 -> 全透 */
+export function topFadeColors(scrim: string): Array<[ResourceColor, number]> {
+  return [[scrim + 'E6', 0], [scrim + '80', 0.55], [scrim + '00', 1]];
+}
+
+/** 滚动距离到遮罩不透明度：0 处全透，滚过 96vp 到上限；官方材质生效时只轻叠一层 */
+export function topFadeOpacity(offsetY: number, _level: number): number {
+  const t: number = Math.max(0, Math.min(1, offsetY / 96));
+  const max: number = 0.35;
+  return t * max;
+}
+
+/** 顶部渐变遮罩：压在标题栏区域之上，不拦截手势 */
+@Component
+export struct ImmersiveTopFade {
+  @Prop topHeight: number = 100;
+  @Prop scrim: string = '#0B0D14';
+  @Prop ratio: number = 0;
+
+  build() {
+    Column()
+      .width('100%')
+      .height(this.topHeight)
+      .linearGradient({ angle: 180, colors: topFadeColors(this.scrim) })
+      .opacity(this.ratio)
+      .hitTestBehavior(HitTestMode.None)
+  }
 }

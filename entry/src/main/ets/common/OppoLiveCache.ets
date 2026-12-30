@@ -93,17 +93,49 @@ export class OppoLiveCache {
     }
   }
 
+  /** 解析 0106 电量回包写入快照：不依赖任何页面回调，页面不在时桌面卡片同样能刷新 */
+  static applyBatteryToSnapshot(payload: number[]): void {
+    if (payload.length < 2 || payload[0] !== 0) { return; }
+    const count: number = payload[1];
+    let left: string = '--';
+    let right: string = '--';
+    let caseV: string = '--';
+    for (let i: number = 0; i < count && (2 + i * 2 + 1) < payload.length; i++) {
+      const idx: number = payload[2 + i * 2];
+      const raw: number = payload[3 + i * 2];
+      const text: string = raw === 0 ? '--' : ((raw & 0x7F) + '%');
+      if (idx === 1) { left = text; }
+      else if (idx === 2) { right = text; }
+      else if (idx === 3) { caseV = text; }
+    }
+    OppoLiveCache.snapshot.leftVal = left;
+    OppoLiveCache.snapshot.rightVal = right;
+    OppoLiveCache.snapshot.caseVal = caseV;
+  }
+
   /** 供主页电量卡片点击刷新：已连接时立即读取一次电量 */
   static async refreshNow(): Promise<void> {
     const s: OppoSession | null = OppoLiveCache.session;
-    if (s === null || !s.isConnected() || OppoLiveCache.onBattery === null) { return; }
+    if (s === null || !s.isConnected()) { return; }
     try {
       const p: number[] = await s.request(0x0106, [], 1500);
-      OppoLiveCache.onBattery(p);
-    } catch (err) {}
+      OppoLiveCache.applyBatteryToSnapshot(p);
+      OppoLiveCache.pushWidget();
+      const cb: ((payload: number[]) => void) | null = OppoLiveCache.onBattery;
+      if (cb !== null) { cb(p); }
+    } catch (err) { /* 有意忽略 */ }
   }
 
   static setSession(session: OppoSession | null, deviceId: string): void {
+    const old: OppoSession | null = OppoLiveCache.session;
+    if (old !== null && old !== session) {
+      // 旧会话必须显式关闭：否则 socket 句柄泄漏，且同一耳机出现两条 RFCOMM 连接，
+      // 会抢链路触发 2900099 并让轮询与临时请求互相打断。
+      try {
+        old.setPushHandler(null);
+        old.close();
+      } catch (e) { /* 有意忽略 */ }
+    }
     OppoLiveCache.session = session;
     OppoLiveCache.snapshot.connected = session !== null;
     OppoLiveCache.snapshot.deviceId = deviceId;
@@ -111,7 +143,7 @@ export class OppoLiveCache {
       try {
         const n: string = connection.getRemoteDeviceName(deviceId);
         if (n !== '') { OppoLiveCache.snapshot.deviceName = n; }
-      } catch (e) {}
+      } catch (e) { /* 有意忽略 */ }
     }
     if (session !== null && deviceId !== '') {
       OppoLiveCache.lastDeviceId = deviceId;
@@ -136,7 +168,9 @@ export class OppoLiveCache {
     }
   }
 
-  /** 应用级轻量轮询：每 4 秒只读电量与 ANC；断链自动进入重连流程 */
+  /** 应用级轻量轮询：每 4 秒只读电量与 ANC；断链自动进入重连流程
+   *  轮询闭包里不直接捕获 UI 回调，每轮都从静态字段读取，
+   *  这样页面离开后调用 detachUi() 就能立即断开对已销毁页面的引用。 */
   static startLiveRefresh(onBattery: (payload: number[]) => void, onAnc: (payload: number[]) => void): void {
     OppoLiveCache.onBattery = onBattery;
     OppoLiveCache.onAnc = onAnc;
@@ -150,11 +184,22 @@ export class OppoLiveCache {
         return;
       }
       s.request(0x0106, [], 800).then((p: number[]) => {
-        onBattery(p);
+        OppoLiveCache.applyBatteryToSnapshot(p);
+        const cb: ((payload: number[]) => void) | null = OppoLiveCache.onBattery;
+        if (cb !== null) { cb(p); }
         OppoLiveCache.pushWidget();
       }).catch(() => {});
-      s.request(0x010C, [0x01, 0x01], 800).then((p: number[]) => { onAnc(p); }).catch(() => {});
+      s.request(0x010C, [0x01, 0x01], 800).then((p: number[]) => {
+        const cb: ((payload: number[]) => void) | null = OppoLiveCache.onAnc;
+        if (cb !== null) { cb(p); }
+      }).catch(() => {});
     }, 4000);
+  }
+
+  /** 页面销毁时调用：断开 UI 回调，连接与轮询继续为桌面卡片服务 */
+  static detachUi(): void {
+    OppoLiveCache.onBattery = null;
+    OppoLiveCache.onAnc = null;
   }
 
   static stopLiveRefresh(): void {

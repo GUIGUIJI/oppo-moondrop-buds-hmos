@@ -6,21 +6,19 @@ import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { preferences } from '@kit.ArkData';
 import { image } from '@kit.ImageKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { pasteboard } from '@kit.BasicServicesKit';
 import { connection } from '@kit.ConnectivityKit';
-import { HdsNavigation, HdsNavigationTitleMode, ScrollEffectType, ScrollEffectOptions, SystemMaterialParams, HdsBarWidthRangeOptions, HdsTabsBackgroundStyle, hdsMaterial, HdsTabs } from '@kit.UIDesignKit';
 import { SegmentButton, SegmentButtonOptions, SegmentButtonTextItem, ItemRestriction, SymbolGlyphModifier } from '@kit.ArkUI';
-import { APP_LOG_KEY, appendAppLog, clearAppLog } from '../common/AppLog';
-import { GlassConfig, ImmersiveGlassCard, ImmersiveGlassPill, themeCardBg, cardSurfaceBg, cardGlassBlur, cardGlassBorder, cardGlassGradient, themeCardBorder, glassBlurStyle, glassBlurOptions, glassInsetBg, onBgMainColor, onBgSubColor, buildOfficialNavTitleOptions, officialNavMaterial } from '../common/ImmersiveGlass';
+import { appendAppLog } from '../common/AppLog';
+import { GlassConfig, themeCardBg, cardSurfaceBg, cardGlassBlur, cardGlassBorder, cardGlassGradient, onBgMainColor, onBgSubColor, buildOfficialNavTitleOptions, ImmersiveTopFade, TOP_BAR_SPACING, topFadeScrim, topFadeOpacity, connectionStatusColor } from '../common/ImmersiveGlass';
+import { AboutPageView } from './AboutPageView';
 import { DeviceFindDialog } from '../dialog/DeviceFindDialog';
 import { checkOfficialPrivacyOnLaunch, getOfficialAgreementUrls, PRIVACY_LOCAL_SUMMARY, AGREEMENT_LOCAL_SUMMARY } from '../common/OfficialPrivacy';
-import { DeviceBrand, EarbudDevice, OPPO_MODEL_NAMES, MOONDROP_MODEL_NAMES, defaultHomeDevices, deviceImageOf, sharedIdOf } from '../common/DeviceCatalog';
-import { addHomeDevice, loadHomeDevices, removeHomeDevice, saveHomeDevices, loadArtworkKey, saveArtworkKey } from '../common/DeviceStore';
+import { DeviceBrand, EarbudDevice, defaultHomeDevices, deviceImageOf, sharedIdOf } from '../common/DeviceCatalog';
+import { addHomeDevice, loadHomeDevices, removeHomeDevice, saveHomeDevices } from '../common/DeviceStore';
 import { tryFetchOfficialArtwork } from '../common/OppoArtwork';
 import { savePairedDevice } from '../common/SettingsStore';
-import { GaiaClient, GaiaBattery } from '../ble/GaiaClient';
+import { GaiaClient } from '../ble/GaiaClient';
 import { OppoLiveCache } from '../common/OppoLiveCache';
-import { OppoSession } from '../spp/OppoSession';
 import { CaseBatteryIcon } from '../common/CaseIcon';
 import { isOppoFamily } from '../common/DeviceCatalog';
 import { WidgetBridge, WidgetBatteryData } from '../common/WidgetBridge';
@@ -36,7 +34,7 @@ struct HomePage {
   @State appVersion: string = '';      // 从应用信息读取的版本号
   @State currentTab: number = 0;
   @State wallpaperPath: string = '';   // 当前壁纸（沙箱文件路径，空=纯色背景）
-  @StorageLink('glass_level') blurLevel: number = 2;   // 全局光感档位：0=关闭 1=轻 2=中 3=强
+  @StorageLink('glass_level') blurLevel: number = 3;   // 固定最高档（档位已取消，ImmersiveGlass 启动时强制为 3）
   @State customTitle: string = '我的耳机';  // 可自定义标题
   @State tabOnLightBg: boolean = true; // 壁纸是否浅色（用于 Tab 反色适配）
   @State hidingCardId: string = '';    // 点击时淡出的卡片（副标题不参与一镜到底）
@@ -50,35 +48,18 @@ struct HomePage {
   @State widgetBusy: boolean = false;
   @State widgetPressed: boolean = false;
   private widgetTimer: number = -1;
-  @StorageLink(APP_LOG_KEY) appLogs: string = '';  // 全局日志
-  @State logsExpanded: boolean = false;   // 日志默认折叠，点按钮展开
-  @State ossExpanded: boolean = false;    // 开源声明默认折叠
-  @StorageLink('activeDevice') activeDevice: string = '';  // 最近查看的设备类型（关于页图标用）
   @StorageLink('dark_theme') isDarkTheme: boolean = true;   // 全局深浅色主题（联动系统 colorMode）
   @StorageLink('wallpaper_is_light') wallpaperIsLight: boolean = true; // 壁纸整体亮度
   @StorageLink('wallpaper_top_is_light') wallpaperTopIsLight: boolean = false; // 壁纸顶部区域亮度
   @StorageLink('status_bar_h') statusBarH: number = 36; // 系统状态栏实际高度（vp）
   @StorageLink('bottom_bar_h') bottomBarH: number = 16; // 底部手势条/导航条实际高度（vp）
   @State homeDevices: EarbudDevice[] = defaultHomeDevices();  // 主页设备（默认只显示 OPPO 与水月雨）
-  @State compatExpanded: boolean = false;   // 关于页「适配清单」折叠态
-  @State artworkKeyInput: string = '';      // 本地配置的官方素材密钥（不写入源码）
+  private savedTitle: string = '';         // 上次已落盘标题，避免重复写盘
+  private launchTimer: number = -1;        // 桌面卡片拉起延时，页面销毁时清理
   private longPressHandled: boolean = false; // 长按移除后拦截随后的 onClick
-  private ossProjects: OssProject[] = [
-    { name: 'MiuixMoondrop', desc: '水月雨 GAIA over BLE 协议参考（huime180/MiuixMoondrop）' },
-    { name: 'FxxkMoondrop', desc: '水月雨 9ECA 服务与 A5 帧协议情报（bqj6666/FxxkMoondrop）' },
-    { name: 'oneplus-buds-web', desc: 'OPPO 耳机协议分析参考（HXHGTS/oneplus-buds-web）' },
-    { name: 'QuickBuds', desc: 'OPPO/一加/realme 型号表与协议资料（spizganed/QuickBuds）' },
-    { name: 'OppoPodsManager', desc: 'OPOv1 帧格式与命令表参考（Zhaoyi-ya/OppoPodsManager）' },
-    { name: 'EncoDeck', desc: '降噪掩码帧与型号配置参考（TIANLI0/EncoDeck）' },
-    { name: 'BudsDesk', desc: '降噪掩码实测参考（shashank99928/BudsDesk）' },
-    { name: 'OppoPods', desc: '官方产品图资源接口参考（Leaf-tk/OppoPods）' }
-  ];
-  @State selectedBlur: number[] = [2];     // SegmentButton 光感选中索引（@Link）
   @State selectedTheme: number[] = [1];    // SegmentButton 主题选中索引（@Link）
   private themeButtons: ItemRestriction<SegmentButtonTextItem> = [{ text: '浅色' }, { text: '深色' }];
-  private blurButtons: ItemRestriction<SegmentButtonTextItem> = [{ text: '关闭' }, { text: '轻' }, { text: '中' }, { text: '强' }];
   @State themeSegOptions: SegmentButtonOptions = this.makeSegOptions(this.themeButtons, true);
-  @State blurSegOptions: SegmentButtonOptions = this.makeSegOptions(this.blurButtons, true);
   /** 查找设备弹窗：扫描 OPPO / 水月雨，连接成功后加入主页并进入控制页 */
   private findDialogController: CustomDialogController = new CustomDialogController({
     builder: DeviceFindDialog({
@@ -91,15 +72,9 @@ struct HomePage {
   });
   private prefName: string = 'home_settings';
   private wallpaperKey: string = 'wallpaper_path';
-  private blurKey: string = 'blur_level';
   private titleKey: string = 'custom_title';
   private themeKey: string = 'dark_theme';
 
-
-  /** 当前档位对应的模糊半径（px） */
-  private get blurRadius(): number {
-    return cardGlassBlur(this.blurLevel, this.wallpaperPath !== '');
-  }
 
   onPageShow(): void {
     // 从详情页返回时恢复卡片副标题，避免共享元素位置错乱
@@ -109,11 +84,32 @@ struct HomePage {
     this.syncWidgetFromLive();
     // 应用已在后台时点击桌面卡片：onPageShow 里消费拉起事件并自动连接/刷新
     if (WidgetBridge.consumeWidgetLaunch()) {
-      setTimeout(() => { this.onWidgetTap(); }, 200);
+      if (this.launchTimer !== -1) { clearTimeout(this.launchTimer); }
+      this.launchTimer = setTimeout(() => { this.launchTimer = -1; this.onWidgetTap(); }, 200);
     }
+    this.startWidgetTimer();
+  }
+
+  onPageHide(): void {
+    // 退到后台/跳详情页时停掉每秒同步，避免整页空跑
+    this.stopWidgetTimer();
   }
 
   aboutToDisappear(): void {
+    this.stopWidgetTimer();
+    if (this.launchTimer !== -1) {
+      clearTimeout(this.launchTimer);
+      this.launchTimer = -1;
+    }
+  }
+
+  private startWidgetTimer(): void {
+    if (this.widgetTimer === -1) {
+      this.widgetTimer = setInterval(() => { this.syncWidgetFromLive(); }, 1000);
+    }
+  }
+
+  private stopWidgetTimer(): void {
     if (this.widgetTimer !== -1) {
       clearInterval(this.widgetTimer);
       this.widgetTimer = -1;
@@ -127,29 +123,27 @@ struct HomePage {
     this.refreshSegOptions();
     this.loadAppVersion();
     this.loadWallpaper();
-    this.loadBlurLevel();
+    // 光感档位已取消：只需把底栏材质刷到最高档
     this.updateTabBarMaterial();
     this.loadTitle();
     this.loadTheme();
     this.reloadHomeDevices();
-    this.loadArtworkKey();
     checkOfficialPrivacyOnLaunch();
     this.syncWidgetFromLive();
     // 从桌面电量卡片点进来：自动连接并读取电量，随后实时推送回桌面
     if (WidgetBridge.consumeWidgetLaunch()) {
-      setTimeout(() => { this.onWidgetTap(); }, 300);
+      if (this.launchTimer !== -1) { clearTimeout(this.launchTimer); }
+      this.launchTimer = setTimeout(() => { this.launchTimer = -1; this.onWidgetTap(); }, 300);
     }
-    if (this.widgetTimer === -1) {
-      this.widgetTimer = setInterval(() => { this.syncWidgetFromLive(); }, 1000);
-    }
+    this.startWidgetTimer();
     try {
       this.getUIContext().setKeyboardAvoidMode(ArkKeyboardAvoidMode.RESIZE);
-    } catch (err) {}
+    } catch (err) { /* 有意忽略 */ }
   }
 
-  /** 悬浮底栏高度 56 + 底部导航条/安全区 + 20vp 内容留白 */
+  /** 悬浮底栏 56 + 底边距 14 + 底部导航条/安全区 + 16vp 内容留白 */
   private bottomReserve(): number {
-    return 56 + this.bottomBarH + 20;
+    return 56 + 14 + this.bottomBarH + 16;
   }
 
   /** 1 秒同步一次应用级实时状态到主页卡片与桌面服务卡片（只读内存，不产生蓝牙流量） */
@@ -160,7 +154,7 @@ struct HomePage {
     if (gaia.isConnected()) {
       this.widgetConnected = true;
       brand = 'moondrop';
-      this.widgetName = 'MOONDROP PILL';
+      this.widgetName = live.deviceName !== '' ? live.deviceName : 'MOONDROP PILL';
       this.widgetLeft = live.battery.left >= 0 ? (live.battery.left + '%') : '--';
       this.widgetRight = live.battery.right >= 0 ? (live.battery.right + '%') : '--';
       this.widgetCase = live.battery.caseVal >= 0 ? (live.battery.caseVal + '%') : '--';
@@ -191,7 +185,7 @@ struct HomePage {
     };
     try {
       WidgetBridge.updateAll(this.getUIContext().getHostContext() as common.UIAbilityContext, data);
-    } catch (e) {}
+    } catch (e) { /* 有意忽略 */ }
   }
 
   /** 官方电量卡片点击：已连接立即刷新，未连接则建立长连接并读取电量 */
@@ -218,6 +212,7 @@ struct HomePage {
         const found = await GaiaClient.shared().autoConnectByName('pill', 2500);
         ok = GaiaClient.shared().isConnected();
         if (ok) {
+          if (found !== null && found.name !== '') { GaiaClient.shared().setDeviceName(found.name); }
           await GaiaClient.shared().readBattery();
           this.widgetName = found !== null ? found.name : 'MOONDROP PILL';
         }
@@ -253,7 +248,7 @@ struct HomePage {
         try { name = connection.getRemoteDeviceName(id); } catch (e) { continue; }
         if (isOppoFamily(name)) { return id; }
       }
-    } catch (e) {}
+    } catch (e) { /* 有意忽略 */ }
     return '';
   }
 
@@ -303,7 +298,7 @@ struct HomePage {
         await ctx.openLink(urls[0]);
         return;
       }
-    } catch (e) {}
+    } catch (e) { /* 有意忽略 */ }
     AlertDialog.show({
       title: isUserAgreement ? '用户协议（本地说明）' : '隐私政策（本地说明）',
       message: isUserAgreement ? AGREEMENT_LOCAL_SUMMARY : PRIVACY_LOCAL_SUMMARY,
@@ -342,15 +337,6 @@ struct HomePage {
 
   private refreshSegOptions(): void {
     this.themeSegOptions = this.makeSegOptions(this.themeButtons, this.isDarkTheme);
-    this.blurSegOptions = this.makeSegOptions(this.blurButtons, this.isDarkTheme);
-  }
-
-  /** 读取本地官方素材密钥配置 */
-  private async loadArtworkKey(): Promise<void> {
-    try {
-      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      this.artworkKeyInput = await loadArtworkKey(ctx);
-    } catch (err) {}
   }
 
   /** 读取主页设备列表（含查找设备后新增的设备），并尝试补齐官方产品图 */
@@ -368,7 +354,7 @@ struct HomePage {
         this.homeDevices = loaded;
       }
       this.tryAutoArtwork();
-    } catch (err) {}
+    } catch (err) { /* 有意忽略 */ }
   }
 
   /** 后台按 productId + 配色自动获取 OPPO 官方产品图（未配置密钥则跳过） */
@@ -387,7 +373,7 @@ struct HomePage {
           if (this.devicesSignature(nextList) !== this.devicesSignature(this.homeDevices)) { this.homeDevices = nextList; }
         }
       }
-    } catch (err) {}
+    } catch (err) { /* 有意忽略 */ }
   }
 
   /** 查找设备连接成功：保存到主页，并打开对应控制页 */
@@ -420,7 +406,7 @@ struct HomePage {
       this.homeDevices = await removeHomeDevice(ctx, dev.id);
       this.getUIContext().getPromptAction().showToast({ message: '已移除 ' + dev.name, duration: 1500 });
       appendAppLog('主页移除设备: ' + dev.name);
-    } catch (err) {}
+    } catch (err) { /* 有意忽略 */ }
   }
 
   /** 清除全部演示设备 */
@@ -431,7 +417,7 @@ struct HomePage {
       this.homeDevices = next;
       await saveHomeDevices(ctx, next);
       appendAppLog('已清除演示设备');
-    } catch (err) {}
+    } catch (err) { /* 有意忽略 */ }
   }
 
   /** 设备卡片两两分组 */
@@ -441,26 +427,6 @@ struct HomePage {
       pairs.push(this.homeDevices.slice(i, i + 2));
     }
     return pairs;
-  }
-
-  /** 适配清单分组（按品牌/协议族） */
-  private compatSections(): CompatSection[] {
-    const enco: string[] = [];
-    const oneplus: string[] = [];
-    const realme: string[] = [];
-    for (const m of OPPO_MODEL_NAMES) {
-      const lower: string = m.toLowerCase();
-      if (lower.startsWith('oppo')) { enco.push(m); }
-      else if (lower.startsWith('oneplus')) { oneplus.push(m); }
-      else { realme.push(m); }
-    }
-    return [
-      { title: 'OPPO Enco 系列（' + enco.length + '）', text: enco.join('、') },
-      { title: '一加 Buds / Nord（' + oneplus.length + '）', text: oneplus.join('、') },
-      { title: 'realme / DIZO（' + realme.length + '）', text: realme.join('、') },
-      { title: '水月雨 GAIA over BLE（' + MOONDROP_MODEL_NAMES.length + '）',
-        text: MOONDROP_MODEL_NAMES.join('、') + '；按 GAIA 协议特征识别同类耳机' }
-    ];
   }
 
   /** 同步应用深浅色：颜色资源、系统组件、状态栏图标、全局 StorageLink 一起切换 */
@@ -474,7 +440,7 @@ struct HomePage {
       ctx.getApplicationContext().setColorMode(dark
         ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
         : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
-    } catch (err) {}
+    } catch (err) { /* 有意忽略 */ }
     this.updateStatusBarColor();
   }
 
@@ -494,9 +460,9 @@ struct HomePage {
             statusBarContentColor: topDark ? '#FFFFFF' : '#000000',
             navigationBarContentColor: bottomDark ? '#FFFFFF' : '#000000'
           });
-        } catch (e) {}
+        } catch (e) { /* 有意忽略 */ }
       }).catch(() => {});
-    } catch (err) {}
+    } catch (err) { /* 有意忽略 */ }
   }
 
   /** 读取用户深浅色主题偏好 */
@@ -508,7 +474,7 @@ struct HomePage {
       this.selectedTheme = [dark ? 1 : 0];
       this.applyColorMode(dark);
       this.updateStatusBarColor();
-    } catch (err) {}
+    } catch (err) { /* 有意忽略 */ }
   }
 
   /** 保存深浅色主题偏好 */
@@ -522,7 +488,7 @@ struct HomePage {
       await pref.put(this.themeKey, dark);
       await pref.flush();
       appendAppLog('主题已切换: ' + (dark ? '深色' : '浅色'));
-    } catch (err) {}
+    } catch (err) { /* 有意忽略 */ }
   }
 
   /** 从应用包信息读取版本号（与 app.json5 保持一致） */
@@ -546,40 +512,25 @@ struct HomePage {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const pref = await preferences.getPreferences(ctx, this.prefName);
       const t = await pref.get(this.titleKey, '') as string;
+      this.savedTitle = t;
       if (t !== '') { this.customTitle = t; }
-    } catch (err) {}
+    } catch (err) { /* 有意忽略 */ }
   }
 
-  /** 保存自定义标题 */
+  /** 保存自定义标题（输入过程中不写盘，避免每敲一个字都 flush + 刷日志） */
   private async saveTitle(): Promise<void> {
     try {
+      const title: string = this.customTitle.trim();
+      if (title === this.savedTitle) { return; }
+      this.savedTitle = title;
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const pref = await preferences.getPreferences(ctx, this.prefName);
-      await pref.put(this.titleKey, this.customTitle);
+      await pref.put(this.titleKey, title);
       await pref.flush();
-      appendAppLog('标题已设为: ' + this.customTitle);
+      appendAppLog('标题已设为: ' + title);
     } catch (err) {
       appendAppLog('标题保存失败: ' + (err as BusinessError).message);
     }
-  }
-
-  /** 读取沉浸光感档位（@StorageLink 已由 PersistentStorage 自动读回，这里仅同步选中态+日志） */
-  private loadBlurLevel(): void {
-    const v: number = Math.max(0, Math.min(3, Math.round(this.blurLevel)));
-    this.selectedBlur = [v];
-    appendAppLog('光感档位: ' + v + ' (' + this.blurName(v) + ')');
-  }
-
-  /** 设置沉浸光感档位（@StorageLink 写入即自动持久化） */
-  private setBlurLevel(level: number): void {
-    this.blurLevel = level;
-    this.selectedBlur = [level];
-    this.updateTabBarMaterial();
-    appendAppLog('沉浸光感已设为: ' + this.blurName(level));
-  }
-
-  private blurName(level: number): string {
-    return ['关闭', '轻', '中', '强'][level];
   }
 
   /** 读取已保存的壁纸路径 */
@@ -625,7 +576,7 @@ struct HomePage {
       await this.compressWallpaperToSandbox(uri, dest);
       // 删除旧壁纸文件
       if (this.wallpaperPath !== '') {
-        try { fileIo.unlinkSync(new fileUri.FileUri(this.wallpaperPath).path); } catch (e) {}
+        try { fileIo.unlinkSync(new fileUri.FileUri(this.wallpaperPath).path); } catch (e) { /* 有意忽略 */ }
       }
       const wallpaperUri = new fileUri.FileUri(dest).toString();
       const pref = await preferences.getPreferences(ctx, this.prefName);
@@ -654,7 +605,7 @@ struct HomePage {
       AppStorage.setOrCreate('wallpaper_is_light', true);
       AppStorage.setOrCreate('wallpaper_top_is_light', true);
       this.updateStatusBarColor();
-    } catch (err) {}
+    } catch (err) { /* 有意忽略 */ }
   }
 
   /** 选图后先按 2 的幂下采样到约屏幕分辨率，编码成轻量 JPEG（解码快、内存小） */
@@ -680,8 +631,8 @@ struct HomePage {
     } catch (err) {
       // 解码压缩失败时兜底直接复制原图
       try {
-        if (srcFile !== null) { try { fileIo.closeSync(srcFile); } catch (e) {} srcFile = null; }
-        if (destFile !== null) { try { fileIo.closeSync(destFile); } catch (e) {} destFile = null; }
+        if (srcFile !== null) { try { fileIo.closeSync(srcFile); } catch (e) { /* 有意忽略 */ } srcFile = null; }
+        if (destFile !== null) { try { fileIo.closeSync(destFile); } catch (e) { /* 有意忽略 */ } destFile = null; }
         let s2: fileIo.File | null = null;
         let d2: fileIo.File | null = null;
         try {
@@ -689,16 +640,16 @@ struct HomePage {
           d2 = fileIo.openSync(destPath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
           fileIo.copyFileSync(s2.fd, d2.fd);
         } finally {
-          if (s2 !== null) { try { fileIo.closeSync(s2); } catch (e) {} }
-          if (d2 !== null) { try { fileIo.closeSync(d2); } catch (e) {} }
+          if (s2 !== null) { try { fileIo.closeSync(s2); } catch (e) { /* 有意忽略 */ } }
+          if (d2 !== null) { try { fileIo.closeSync(d2); } catch (e) { /* 有意忽略 */ } }
         }
-      } catch (e) {}
+      } catch (e) { /* 有意忽略 */ }
     } finally {
-      if (packer !== null) { try { packer.release(); } catch (e) {} }
-      if (pm !== null) { try { pm.release(); } catch (e) {} }
-      if (src !== null) { try { await src.release(); } catch (e) {} }
-      if (srcFile !== null) { try { fileIo.closeSync(srcFile); } catch (e) {} }
-      if (destFile !== null) { try { fileIo.closeSync(destFile); } catch (e) {} }
+      if (packer !== null) { try { packer.release(); } catch (e) { /* 有意忽略 */ } }
+      if (pm !== null) { try { pm.release(); } catch (e) { /* 有意忽略 */ } }
+      if (src !== null) { try { await src.release(); } catch (e) { /* 有意忽略 */ } }
+      if (srcFile !== null) { try { fileIo.closeSync(srcFile); } catch (e) { /* 有意忽略 */ } }
+      if (destFile !== null) { try { fileIo.closeSync(destFile); } catch (e) { /* 有意忽略 */ } }
     }
   }
 
@@ -760,16 +711,16 @@ struct HomePage {
       AppStorage.setOrCreate('wallpaper_top_is_light', !fallbackDark);
       this.updateStatusBarColor();
     } finally {
-      if (pm !== null) { try { pm.release(); } catch (e) {} }
-      if (src !== null) { try { await src.release(); } catch (e) {} }
-      if (fd >= 0) { try { fileIo.closeSync(fd); } catch (e) {} }
+      if (pm !== null) { try { pm.release(); } catch (e) { /* 有意忽略 */ } }
+      if (src !== null) { try { await src.release(); } catch (e) { /* 有意忽略 */ } }
+      if (fd >= 0) { try { fileIo.closeSync(fd); } catch (e) { /* 有意忽略 */ } }
     }
   }
 
   /** 页签颜色：光感开启时用官方 sys.color 可反色资源，配合 TabBar ImmersiveMaterial 自动反色 */
   private tabItemColor(selected: boolean): ResourceColor {
     // 底栏胶囊为浅色磨砂玻璃，固定深灰未选中 + 品牌蓝选中，避免 colorInvert 把字反成白色看不见
-    if (selected) { return '#0A84FF'; }
+    if (selected) { return $r('app.color.accent'); }
     // 官方浅色磨砂底栏上用近黑线性图标，避免亮壁纸下融进背景
     return this.blurLevel > 0 ? '#1C1C1E' : (this.isDarkTheme ? '#E8EDF5' : '#4A5260');
   }
@@ -779,7 +730,7 @@ struct HomePage {
       SymbolGlyph(symbol)
         .fontSize(20)
         .fontColor([this.tabItemColor(this.currentTab === index)])
-      Text(label).fontSize(10).margin({ top: 1 })
+      Text(label).fontSize(12).margin({ top: 1 })
         .fontColor(this.tabItemColor(this.currentTab === index))
     }.width('100%').height('100%').justifyContent(FlexAlign.Center)
   }
@@ -831,7 +782,7 @@ struct HomePage {
         .width('100%').height(24)  // 固定单行高度，保证两张卡片标题基线对齐
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .sharedTransition(sharedId + 'Title', { duration: 400, curve: Curve.Friction })
-      Text(subtitle).fontSize(10)
+      Text(subtitle).fontSize(12)
         .fontColor(this.cardSub())
         .width('100%').height(14).margin({ top: 4 }).maxLines(1)
         .opacity(this.hidingCardId === sharedId ? 0 : 1)
@@ -865,9 +816,9 @@ struct HomePage {
         Blank()
         Row({ space: 5 }) {
           Circle().width(6).height(6)
-            .fill(this.widgetConnected ? $r('app.color.accent') : '#8099A8')
+            .fill(connectionStatusColor(this.widgetConnected, this.isDarkTheme))
           Text(this.widgetConnected ? '已连接 · 实时刷新' : '点击连接读取')
-            .fontSize(11).fontColor(this.widgetConnected ? $r('app.color.accent') : this.cardSub())
+            .fontSize(12).fontColor(this.widgetConnected ? connectionStatusColor(true, this.isDarkTheme) : this.cardSub())
         }
       }.width('100%').height(28)
 
@@ -897,7 +848,7 @@ struct HomePage {
       // 操作区：设备名 + 点击指引
       Row() {
         Text(this.widgetBusy ? '正在连接并读取电量...' : this.widgetName)
-          .fontSize(11).fontColor(this.cardSub()).layoutWeight(1)
+          .fontSize(12).fontColor(this.cardSub()).layoutWeight(1)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(this.widgetConnected ? '刷新电量 ›' : '连接并读取 ›')
           .fontSize(12).fontColor($r('app.color.accent'))
@@ -922,7 +873,7 @@ struct HomePage {
   }
 
   @Builder DeviceList() {
-    Scroll() {
+    Scroll(this.deviceScroller) {
       Column() {
         this.BatteryWidgetCard()
         Row() {
@@ -989,372 +940,71 @@ struct HomePage {
           .border({ width: 1, color: cardGlassBorder(this.blurLevel, this.wallpaperPath !== '') })
           .alignSelf(ItemAlign.Start).margin({ top: 8 })
       }
-      .width('100%').padding({ left: 16, right: 16, top: 12, bottom: this.bottomReserve() })
+      .width('100%').padding({ left: 16, right: 16, top: TOP_BAR_SPACING, bottom: this.bottomReserve() })
     }.width('100%').height('100%')
+    .onDidScroll(() => {
+      this.topFade = topFadeOpacity(Math.max(0, this.deviceScroller.currentOffset().yOffset), this.blurLevel);
+    })
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
   }
 
-  /** 复制全局日志到剪贴板 */
-  private copyLogs(): void {
-    try {
-      const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.appLogs);
-      pasteboard.getSystemPasteboard().setData(data);
-      appendAppLog('日志已复制到剪贴板');
-    } catch (err) {
-      appendAppLog('日志复制失败: ' + (err as BusinessError).message);
-    }
+  /** 关于页：三卡内容在 AboutPageView 中维护，这里只做状态桥接 */
+  @Builder
+  AboutPage() {
+    AboutPageView({
+      dark: this.isDarkTheme,
+      level: this.blurLevel,
+      hasWallpaper: this.wallpaperPath !== '',
+      wallpaperIsLight: this.wallpaperIsLight,
+      wallpaperTopIsLight: this.wallpaperTopIsLight,
+      appVersion: this.appVersion,
+      hasDemoDevices: this.homeDevices.some((d: EarbudDevice) => d.id.startsWith('demo_')),
+      themeSegOptions: this.themeSegOptions,
+      bottomReserve: this.bottomReserve(),
+      selectedTheme: $selectedTheme,
+      customTitle: $customTitle,
+      topFade: $topFade,
+      onSelectTheme: (dark: boolean): void => { this.setTheme(dark); },
+      onSaveTitle: (): void => { this.saveTitle(); },
+      onResetWallpaper: (): void => { this.resetWallpaper(); },
+      onPickWallpaper: (): void => { this.pickWallpaper(); },
+      onClearDemo: (): void => { this.clearDemoDevices(); },
+      onOpenAgreement: (isUser: boolean): void => { this.openOfficialAgreement(isUser); },
+      onTryAutoArtwork: (): void => { this.tryAutoArtwork(); }
+    })
   }
-
-  @Builder AboutPage() {
-    Scroll() {
-      Column() {
-        // 顶部品牌信息：布局起点由 HdsNavigation enableComponentSafeArea 自动避让标题栏
-        Column() {
-          Image($r('app.media.moondrop_product')).width(80).height(60).objectFit(ImageFit.Contain)
-          Text('音频管家').fontSize(20).fontWeight(FontWeight.Bold)
-            .fontColor(this.onBgMain())
-            .margin({ top: 4 })
-          Text('版本 ' + this.appVersion).fontSize(12)
-            .fontColor(this.wallpaperPath !== '' ? (this.wallpaperTopIsLight ? '#4A4E55' : '#DCE2EC') : this.onBgSub())
-            .margin({ top: 2 })
-        }.width('100%').margin({ top: 0, bottom: 4 })
-
-        // ===== 1. 外观与壁纸卡：GlassConfig 高透磨砂玻璃（backdropBlur 跟随圆角与滚动，不用 backgroundBlurStyle） =====
-        Column() {
-          Text('外观').fontSize(14).fontWeight(FontWeight.Medium)
-            .fontColor(this.cardSub()).width('100%')
-            .margin({ bottom: 10 }).textAlign(TextAlign.Center)
-          Column() {
-            SegmentButton({
-              options: this.themeSegOptions,
-              selectedIndexes: $selectedTheme,
-              onItemClicked: (index: number): void => { this.setTheme(index === 1); }
-            }).width(240).height(36)
-          }.width('100%')
-
-          Text('光感').fontSize(14).fontWeight(FontWeight.Medium)
-            .fontColor(this.cardSub()).width('100%')
-            .margin({ top: 20, bottom: 10 }).textAlign(TextAlign.Center)
-          Column() {
-            SegmentButton({
-              options: this.blurSegOptions,
-              selectedIndexes: $selectedBlur,
-              onItemClicked: (index: number): void => { this.setBlurLevel(index); }
-            }).width('100%').height(36)
-          }.width('100%')
-          Text('调节卡片毛玻璃强度').fontSize(11).fontColor(this.cardSub())
-            .width('100%').textAlign(TextAlign.Center).margin({ top: 8 })
-
-          Text('主页标题').fontSize(14).fontWeight(FontWeight.Medium)
-            .fontColor(this.cardSub()).width('100%')
-            .margin({ top: 20, bottom: 10 }).textAlign(TextAlign.Center)
-          TextInput({ text: this.customTitle, placeholder: '输入自定义标题（自动保存）' })
-            .width('100%').height(42).fontSize(14)
-            .fontColor(this.cardPrimary()).placeholderColor(this.cardSub())
-            .enterKeyType(EnterKeyType.Done)
-            .keyboardAppearance(this.isDarkTheme ?
-              KeyboardAppearance.DARK_IMMERSIVE : KeyboardAppearance.LIGHT_IMMERSIVE)
-            .backgroundColor(this.glassBtnBg()).borderRadius(14)
-            .border({ width: 1, color: cardGlassBorder(this.blurLevel, this.wallpaperPath !== '') })
-            .onChange((v: string) => { this.customTitle = v; this.saveTitle(); })
-
-          Text('壁纸').fontSize(14).fontWeight(FontWeight.Medium)
-            .fontColor(this.cardSub()).width('100%')
-            .margin({ top: 20, bottom: 10 }).textAlign(TextAlign.Center)
-          Button('从相册选择壁纸').width('100%').height(42).fontSize(14)
-            .fontColor('#FFFFFF').backgroundColor('#2E7CF6').borderRadius(21)
-            .onClick(() => { this.pickWallpaper(); })
-          Button('恢复默认背景').width('100%').height(40).fontSize(13)
-            .margin({ top: 10 }).fontColor(this.cardPrimary())
-            .backgroundColor(this.glassBtnBg()).borderRadius(20)
-            .border({ width: 1, color: cardGlassBorder(this.blurLevel, this.wallpaperPath !== '') })
-            .onClick(() => { this.resetWallpaper(); })
-        }
-        .width('100%').padding(20)
-        .borderRadius(24)
-        .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.blurLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-        .backdropBlur(cardGlassBlur(this.blurLevel, this.wallpaperPath !== ''))
-        .linearGradient({ angle: 135, colors: [
-          [cardGlassGradient(this.blurLevel, this.wallpaperPath !== '')[0][0], 0],
-          [cardGlassGradient(this.blurLevel, this.wallpaperPath !== '')[1][0], 1]
-        ] })
-        .border({ width: 1, color: cardGlassBorder(this.blurLevel, this.wallpaperPath !== '') })
-        .shadow({ radius: GlassConfig.get(this.blurLevel).shadowRadius, color: GlassConfig.get(this.blurLevel).shadowColor, offsetY: 4 })
-
-        // ===== 2. 适配清单卡（独立小卡，整行可点展开/收起） =====
-        Column() {
-          Row() {
-            Text('适配清单').fontSize(15).fontWeight(FontWeight.Medium)
-              .fontColor(this.cardPrimary())
-            Blank()
-            Text('OPPO 系列 ' + OPPO_MODEL_NAMES.length + ' 款 · 水月雨')
-              .fontSize(10).fontColor(this.cardSub()).margin({ right: 10 })
-            Text(this.compatExpanded ? '收起 ∧' : '展开 ∨').fontSize(13).fontColor('#0A84FF')
-          }
-          .width('100%').height(36)
-          .onClick(() => { this.compatExpanded = !this.compatExpanded; })
-
-          if (this.compatExpanded) {
-            Text('按型号目录与协议能力匹配；未列出的同系列耳机也可能可用，欢迎反馈。')
-              .fontSize(11).fontColor(this.cardSub()).width('100%').margin({ top: 6, bottom: 10 }).lineHeight(17)
-            if (this.homeDevices.some((d: EarbudDevice) => d.id.startsWith('demo_'))) {
-              Button('清除演示设备').height(32).fontSize(12)
-                .fontColor(this.cardPrimary()).backgroundColor(this.glassBtnBg()).borderRadius(16)
-                .margin({ bottom: 10 })
-                .onClick(() => { this.clearDemoDevices(); })
-            }
-            Scroll() {
-              Column({ space: 14 }) {
-                ForEach(this.compatSections(), (sec: CompatSection) => {
-                  Column() {
-                    Text(sec.title).fontSize(12).fontWeight(FontWeight.Medium)
-                      .fontColor('#0A84FF').width('100%').margin({ bottom: 4 })
-                    Text(sec.text).fontSize(11).fontColor(this.cardPrimary())
-                      .width('100%').lineHeight(18)
-                  }.width('100%').alignItems(HorizontalAlign.Start)
-                }, (sec: CompatSection) => sec.title)
-              }.width('100%')
-            }.width('100%').height(220).scrollBar(BarState.Off)
-            .borderRadius(14)
-            .backgroundColor(glassInsetBg(this.isDarkTheme))
-            .padding(12)
-            .border({ width: 1, color: cardGlassBorder(this.blurLevel, this.wallpaperPath !== '') })
-          }
-        }
-        .width('100%').padding(20).margin({ top: 16 })
-        .borderRadius(24)
-        .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.blurLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-        .backdropBlur(cardGlassBlur(this.blurLevel, this.wallpaperPath !== ''))
-        .linearGradient({ angle: 135, colors: [
-          [cardGlassGradient(this.blurLevel, this.wallpaperPath !== '')[0][0], 0],
-          [cardGlassGradient(this.blurLevel, this.wallpaperPath !== '')[1][0], 1]
-        ] })
-        .border({ width: 1, color: cardGlassBorder(this.blurLevel, this.wallpaperPath !== '') })
-        .shadow({ radius: GlassConfig.get(this.blurLevel).shadowRadius, color: GlassConfig.get(this.blurLevel).shadowColor, offsetY: 4 })
-
-        // ===== 3. 官方产品图卡 =====
-        Column() {
-          Row() {
-            Text('官方产品图').fontSize(15).fontWeight(FontWeight.Medium)
-              .fontColor(this.cardPrimary()).layoutWeight(1)
-            if (this.artworkKeyInput !== '') {
-              Text('已配置').fontSize(10).fontColor('#0A84FF').padding({ left: 8, right: 8, top: 3, bottom: 3 }).borderRadius(10).backgroundColor(this.glassBtnBg())
-            }
-          }.width('100%').margin({ bottom: 8 })
-          Text('连接 OPPO 耳机后按产品 ID 自动拉取官方图；密钥只保存在本机，不随源码分发。留空则用内置图，也可在设备详情页「更换产品图」手动指定。')
-            .fontSize(11).fontColor(this.cardSub()).width('100%').lineHeight(17)
-            .margin({ bottom: 10 })
-          TextInput({ text: this.artworkKeyInput, placeholder: '本地素材密钥（仅存本机）' })
-              .type(InputType.Password).width('100%').height(42).fontSize(13)
-              .fontColor(this.cardPrimary()).placeholderColor(this.cardSub())
-              .backgroundColor(this.glassBtnBg()).borderRadius(14)
-              .border({ width: 1, color: cardGlassBorder(this.blurLevel, this.wallpaperPath !== '') })
-              .onChange((v: string) => { this.artworkKeyInput = v; })
-            Row({ space: 10 }) {
-              Button('保存').height(36).fontSize(13).layoutWeight(1)
-                .fontColor('#FFFFFF').backgroundColor('#2E7CF6').borderRadius(18)
-                .onClick(async () => {
-                  const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-                  await saveArtworkKey(ctx, this.artworkKeyInput);
-                  this.getUIContext().getPromptAction().showToast({ message: '已保存到本机', duration: 1500 });
-                  appendAppLog('官方素材密钥已' + (this.artworkKeyInput !== '' ? '配置' : '清除'));
-                  if (this.artworkKeyInput !== '') { this.tryAutoArtwork(); }
-                })
-              Button('清除').height(36).fontSize(13).layoutWeight(1)
-                .fontColor(this.cardPrimary()).backgroundColor(this.glassBtnBg()).borderRadius(18)
-                .border({ width: 1, color: cardGlassBorder(this.blurLevel, this.wallpaperPath !== '') })
-                .onClick(async () => {
-                  const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-                  this.artworkKeyInput = '';
-                  await saveArtworkKey(ctx, '');
-                  this.getUIContext().getPromptAction().showToast({ message: '已清除', duration: 1500 });
-                })
-            }.width('100%').margin({ top: 10 })
-        }
-        .width('100%').padding(20).margin({ top: 16 })
-        .borderRadius(24)
-        .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.blurLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-        .backdropBlur(cardGlassBlur(this.blurLevel, this.wallpaperPath !== ''))
-        .linearGradient({ angle: 135, colors: [
-          [cardGlassGradient(this.blurLevel, this.wallpaperPath !== '')[0][0], 0],
-          [cardGlassGradient(this.blurLevel, this.wallpaperPath !== '')[1][0], 1]
-        ] })
-        .border({ width: 1, color: cardGlassBorder(this.blurLevel, this.wallpaperPath !== '') })
-        .shadow({ radius: GlassConfig.get(this.blurLevel).shadowRadius, color: GlassConfig.get(this.blurLevel).shadowColor, offsetY: 4 })
-
-        // ===== 官方隐私托管入口卡（跳转官方协议 URL / 调起官方标准弹窗） =====
-        Column() {
-          Row() {
-            Text('隐私政策').fontSize(15).fontWeight(FontWeight.Medium)
-              .fontColor(this.cardPrimary()).layoutWeight(1)
-            Text('查看 ›').fontSize(13).fontColor('#0A84FF')
-          }.width('100%').height(36)
-          .onClick(() => { this.openOfficialAgreement(false); })
-          Row() {
-            Text('用户协议').fontSize(15).fontWeight(FontWeight.Medium)
-              .fontColor(this.cardPrimary()).layoutWeight(1)
-            Text('查看 ›').fontSize(13).fontColor('#0A84FF')
-          }.width('100%').height(36)
-          .onClick(() => { this.openOfficialAgreement(true); })
-        }
-        .width('100%').padding(20).margin({ top: 16 })
-        .borderRadius(24)
-        .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.blurLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-        .backdropBlur(cardGlassBlur(this.blurLevel, this.wallpaperPath !== ''))
-        .linearGradient({ angle: 135, colors: [
-          [cardGlassGradient(this.blurLevel, this.wallpaperPath !== '')[0][0], 0],
-          [cardGlassGradient(this.blurLevel, this.wallpaperPath !== '')[1][0], 1]
-        ] })
-        .border({ width: 1, color: cardGlassBorder(this.blurLevel, this.wallpaperPath !== '') })
-        .shadow({ radius: GlassConfig.get(this.blurLevel).shadowRadius, color: GlassConfig.get(this.blurLevel).shadowColor, offsetY: 4 })
-
-        // ===== 4. 开源项目声明卡 =====
-        Column() {
-          Row() {
-            Text('开源项目声明').fontSize(15).fontWeight(FontWeight.Medium)
-              .fontColor(this.cardPrimary()).layoutWeight(1)
-            Text(this.ossExpanded ? '收起 ∧' : '查看 ∨').fontSize(13).fontColor('#0A84FF')
-          }.width('100%').height(32)
-          .onClick(() => { this.ossExpanded = !this.ossExpanded; })
-          if (this.ossExpanded) {
-            Text('本应用的实现参考了以下开源项目，在此致谢：')
-              .fontSize(12).fontColor(this.cardSub()).width('100%').margin({ top: 8, bottom: 12 })
-            Column({ space: 12 }) {
-              ForEach(this.ossProjects, (item: OssProject) => {
-                Column() {
-                  Text(item.name).fontSize(13).fontWeight(FontWeight.Medium).fontColor('#0A84FF')
-                  Text(item.desc)
-                    .fontSize(11).fontColor(this.cardSub()).margin({ top: 3 }).lineHeight(17)
-                }.width('100%').alignItems(HorizontalAlign.Start)
-              }, (item: OssProject) => item.name)
-            }.width('100%').padding(12).borderRadius(14)
-            .backgroundColor(glassInsetBg(this.isDarkTheme))
-          }
-        }
-        .width('100%').padding(20).margin({ top: 16 })
-        .borderRadius(24)
-        .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.blurLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-        .backdropBlur(cardGlassBlur(this.blurLevel, this.wallpaperPath !== ''))
-        .linearGradient({ angle: 135, colors: [
-          [cardGlassGradient(this.blurLevel, this.wallpaperPath !== '')[0][0], 0],
-          [cardGlassGradient(this.blurLevel, this.wallpaperPath !== '')[1][0], 1]
-        ] })
-        .border({ width: 1, color: cardGlassBorder(this.blurLevel, this.wallpaperPath !== '') })
-        .shadow({ radius: GlassConfig.get(this.blurLevel).shadowRadius, color: GlassConfig.get(this.blurLevel).shadowColor, offsetY: 4 })
-
-        // ===== 5. 软件日志卡 =====
-        Column() {
-          Row() {
-            Text('软件日志').fontSize(15).fontWeight(FontWeight.Medium)
-              .fontColor(this.cardPrimary()).layoutWeight(1)
-            Text('清空').fontSize(13).fontColor('#0A84FF')
-              .onClick(() => { clearAppLog(); })
-          }.width('100%').margin({ bottom: 12 })
-          Row({ space: 10 }) {
-            Button('复制全部日志').fontSize(13).layoutWeight(1).height(38)
-              .fontColor('#FFFFFF').backgroundColor('#2E7CF6').borderRadius(19)
-              .onClick(() => { this.copyLogs(); })
-            Button(this.logsExpanded ? '收起' : '展开').fontSize(13).width(76).height(38)
-              .fontColor(this.cardPrimary()).backgroundColor(this.glassBtnBg()).borderRadius(19)
-              .border({ width: 1, color: cardGlassBorder(this.blurLevel, this.wallpaperPath !== '') })
-              .onClick(() => { this.logsExpanded = !this.logsExpanded; })
-          }.width('100%')
-          if (this.logsExpanded) {
-            Scroll() {
-              Text(this.appLogs === '' ? '（暂无日志，进入设备页面操作后会产生日志）' : this.appLogs)
-                .fontSize(11).fontFamily('monospace')
-                .fontColor(this.cardPrimary())
-                .textAlign(TextAlign.Start).padding(12)
-            }.width('100%').height(200).margin({ top: 12 })
-            .borderRadius(14).scrollBar(BarState.Off)
-            .backgroundColor(glassInsetBg(this.isDarkTheme))
-            .border({ width: 1, color: cardGlassBorder(this.blurLevel, this.wallpaperPath !== '') })
-          }
-        }
-        .width('100%').padding(20).margin({ top: 16 })
-        .borderRadius(24)
-        .backgroundColor(cardSurfaceBg(this.isDarkTheme, this.blurLevel, this.wallpaperPath !== '', this.wallpaperIsLight))
-        .backdropBlur(cardGlassBlur(this.blurLevel, this.wallpaperPath !== ''))
-        .linearGradient({ angle: 135, colors: [
-          [cardGlassGradient(this.blurLevel, this.wallpaperPath !== '')[0][0], 0],
-          [cardGlassGradient(this.blurLevel, this.wallpaperPath !== '')[1][0], 1]
-        ] })
-        .border({ width: 1, color: cardGlassBorder(this.blurLevel, this.wallpaperPath !== '') })
-        .shadow({ radius: GlassConfig.get(this.blurLevel).shadowRadius, color: GlassConfig.get(this.blurLevel).shadowColor, offsetY: 4 })
-      }
-      .width('100%').padding({ left: 16, right: 16, bottom: this.bottomReserve() })
-    }
-    .width('100%').height('100%').scrollBar(BarState.Off)
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
-  }
-
-  // 标题栏不使用系统材质底色（避免顶部灰白条），纯透明透出壁纸
-  private immersiveMaterial: SystemMaterialParams = {
-    materialType: hdsMaterial.MaterialType.NONE,
-    materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
-  };
-  private materialLow: SystemMaterialParams = {
-    materialType: hdsMaterial.MaterialType.IMMERSIVE,
-    materialLevel: hdsMaterial.MaterialLevel.SMOOTH
-  };
-  private materialMid: SystemMaterialParams = {
-    materialType: hdsMaterial.MaterialType.IMMERSIVE,
-    materialLevel: hdsMaterial.MaterialLevel.GENTLE
-  };
-  private materialHigh: SystemMaterialParams = {
-    materialType: hdsMaterial.MaterialType.IMMERSIVE,
-    materialLevel: hdsMaterial.MaterialLevel.EXQUISITE
-  };
-  private barWidth: HdsBarWidthRangeOptions = { smallWidth: 300, mediumWidth: 300 };
 
   /** 底栏悬浮材质（缓存对象，避免 build 反复 new 造成闪屏）
    *  严格按官方沉浸光感指南：ULTRA_THIN 超薄最高通透 + lightEffect/colorInvert/interactive/applyShadow 全开 */
-  @State tabBarMat: uiMaterial.Material = this.buildOfficialTabBarMaterial(3, true);
+  @State tabBarMat: uiMaterial.Material = this.buildOfficialTabBarMaterial();
 
-  /** 官方沉浸材质构造（style 按档位，反色/光效/形变全开）
-   *  高档=ULTRA_THIN 官方最高通透档；中档=THIN；轻档=ULTRA_THIN 无光效 */
-  private buildOfficialTabBarMaterial(level: number, withLight: boolean): uiMaterial.Material {
-    const lightOn: uiMaterial.LightEffectOptions = {};
-    // 高档用官方最高通透档 ULTRA_THIN；中档 THIN；轻档 ULTRA_THIN
-    const style: uiMaterial.ImmersiveStyle = level === 2
-      ? uiMaterial.ImmersiveStyle.THIN
-      : uiMaterial.ImmersiveStyle.ULTRA_THIN;
+  /** 官方悬浮栏样式：THIN（高透 + 折射扭曲）+ 材质底色全透明 + 光效/形变/阴影全开 */
+  private buildOfficialTabBarMaterial(): uiMaterial.Material {
     const opts: uiMaterial.ImmersiveOptions = {
-      style: style,
-      materialColor: '#40FFFFFF',
+      style: uiMaterial.ImmersiveStyle.THIN,
+      materialColor: Color.Transparent,
       colorInvert: false,
       interactive: true,
-      applyShadow: true
+      applyShadow: true,
+      lightEffect: {}
     };
-    if (withLight) {
-      opts.lightEffect = lightOn;
+    try {
+      return new uiMaterial.ImmersiveMaterial(opts);
+    } catch (e) {
+      // 极端兜底：机型不支持沉浸材质时退回系统空材质
+      return uiMaterial.Material.empty;
     }
-    return new uiMaterial.ImmersiveMaterial(opts);
   }
 
-  /** 档位联动：关闭空 / 轻无光感 / 中 THIN+官方光感 / 强 ULTRA_THIN 官方最高档 */
+  /** 档位已取消：底栏固定官方最高通透档 */
   private updateTabBarMaterial(): void {
-    if (this.blurLevel === 0) {
-      this.tabBarMat = uiMaterial.Material.empty;
-    } else if (this.blurLevel === 1) {
-      this.tabBarMat = this.buildOfficialTabBarMaterial(1, false);
-    } else if (this.blurLevel === 2) {
-      this.tabBarMat = this.buildOfficialTabBarMaterial(2, true);
-    } else {
-      this.tabBarMat = this.buildOfficialTabBarMaterial(3, true);
-    }
+    this.tabBarMat = this.buildOfficialTabBarMaterial();
   }
 
-  /** 随手滑动光感：官方沉浸渐变模糊（滚动时标题栏材质随内容变化） */
-  private scrollOpts: ScrollEffectOptions = {
-    enableScrollEffect: false,
-    scrollEffectType: ScrollEffectType.IMMERSIVE_GRADIENT_BLUR
-  };
+  /** 顶部渐变遮罩强度：0 静止透明，滚动后浮出 */
+  @State topFade: number = 0;
+  private deviceScroller: Scroller = new Scroller();
 
-  /** 关闭 Tab 渐变遮罩高光 */
-  private gradientMaskOff: HdsTabsBackgroundStyle = { maskColor: Color.Transparent, maskHeight: 0 };
-
-  /** 官方胶囊分段按钮：光感三档（回调放 options 内） */
   build() {
     Stack({ alignContent: Alignment.Top }) {
       // 底层全屏壁纸（独立于 Navigation 扩展区域，铺满状态栏后方）
@@ -1394,7 +1044,7 @@ struct HomePage {
           maskColor: Color.Transparent,
           systemMaterial: this.tabBarMat
         })
-        .onChange((index: number) => { this.currentTab = index; })
+        .onChange((index: number) => { this.currentTab = index; this.topFade = 0; })
         .width('100%').height('100%')
       }
       .title(this.customTitle, buildOfficialNavTitleOptions(
@@ -1407,6 +1057,11 @@ struct HomePage {
       .backgroundColor(Color.Transparent)
       .padding({ top: this.statusBarH + 8 })
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+      ImmersiveTopFade({
+        topHeight: this.statusBarH + TOP_BAR_SPACING + 12,
+        scrim: topFadeScrim(this.isDarkTheme, this.wallpaperPath !== '', this.wallpaperTopIsLight),
+        ratio: this.topFade
+      })
     }
     .width('100%').height('100%')
     // 兜底：手指移出卡片或在别处抬起时强制回弹，避免任何路径残留按压态
@@ -1423,14 +1078,3 @@ struct HomePage {
   }
 }
 
-/** 开源致谢条目 */
-interface OssProject {
-  name: string;
-  desc: string;
-}
-
-/** 适配清单分组 */
-interface CompatSection {
-  title: string;
-  text: string;
-}

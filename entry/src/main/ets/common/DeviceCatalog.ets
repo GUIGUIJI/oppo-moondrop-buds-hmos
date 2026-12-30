@@ -117,8 +117,15 @@ export function isOppoFamily(name: string): boolean {
     }
   }
   const n: string = norm(name);
+  if (n === '') {
+    return false; // 归一化后为空（纯符号/空白名）不能参与子串匹配，否则 includes('') 恒真
+  }
   for (const m of OPPO_MODEL_NAMES) {
-    if (n.includes(norm(m)) || norm(m).includes(n)) {
+    const mn: string = norm(m);
+    if (mn === '') {
+      continue;
+    }
+    if (n.includes(mn) || mn.includes(n)) {
       return true;
     }
   }

@@ -1,6 +1,7 @@
 import { socket } from '@kit.ConnectivityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { ConnectionArbiter, isBtStackError } from '../common/ConnectionArbiter';
+import { BatterySlot, parseBatteryPayload } from '../common/PureProto';
 
 /** 一个电量槽：idx 1=左耳 2=右耳 3=充电仓 */
 export interface BatteryCell {
@@ -38,6 +39,7 @@ export class EncoSppClient {
   private static readonly QUERY_FRAME: number[] = [0xAA, 0x07, 0x00, 0x00, 0x06, 0x01, 0x00, 0x00, 0x00];
   private static readonly RESP_CMD: number = 0x8106;
   private static readonly TIMEOUT_MS: number = 8000;
+  private static readonly CONNECT_TIMEOUT_MS: number = 5000;
 
   private socketId: number = -1;
   private rx: number[] = [];
@@ -104,8 +106,23 @@ export class EncoSppClient {
         secure: candidate.secure,
         type: socket.SppType.SPP_RFCOMM
       };
+      // sppConnect 的回调在某些系统状态下永不触发；没有这层超时，Promise 永不 settle，
+      // 外层 ConnectionArbiter 的全局串行链会被永久占用，此后所有蓝牙操作全部挂起。
+      let settled: boolean = false;
+      const timerId: number = setTimeout(() => {
+        if (settled) { return; }
+        settled = true;
+        reject(new Error('SPP 连接超时: ' + candidate.label));
+      }, EncoSppClient.CONNECT_TIMEOUT_MS);
       try {
         socket.sppConnect(deviceId, options, (err: BusinessError, id: number) => {
+          if (settled) {
+            // 超时后才回来的连接立即释放，避免句柄泄漏
+            try { socket.sppCloseClientSocket(id); } catch (e) { /* 有意忽略 */ }
+            return;
+          }
+          settled = true;
+          clearTimeout(timerId);
           if (err) {
             reject(err);
             return;
@@ -113,7 +130,11 @@ export class EncoSppClient {
           resolve(id);
         });
       } catch (err) {
-        reject(err as BusinessError);
+        if (!settled) {
+          settled = true;
+          clearTimeout(timerId);
+          reject(err as BusinessError);
+        }
       }
     });
   }
@@ -166,35 +187,12 @@ export class EncoSppClient {
     }
   }
 
-  /** 解析 [status][count][idx, raw]...；也兼容无 status/count 前缀的纯 [idx, raw] 对 */
+  /** 解析规则在 common/PureProto.parseBatteryPayload（纯函数，有单测覆盖） */
   private parseBattery(payload: number[]): BatteryCell[] {
+    const slots: BatterySlot[] = parseBatteryPayload(payload);
     const result: BatteryCell[] = [];
-    if (payload.length < 2) {
-      return result;
-    }
-    let offset: number = 0;
-    const looksLikePairs: boolean = payload[0] >= 1 && payload[0] <= 3 &&
-      payload.length >= 4 && payload[2] >= 1 && payload[2] <= 3;
-    if (!looksLikePairs) {
-      if (payload[0] !== 0) { // status != 0 表示耳机侧报错
-        return result;
-      }
-      offset = 2; // 跳过 status 和 count
-    }
-    while (offset + 1 < payload.length) {
-      const idx: number = payload[offset];
-      const raw: number = payload[offset + 1];
-      offset += 2;
-      if (idx === 1 || idx === 2 || idx === 3) {
-        const level: number = raw & 0x7F;
-        const cell: BatteryCell = {
-          idx: idx,
-          // 社区实测：level=0 表示"有此槽位但电量未知"，不是真的 0%，用 -1 表示未上报
-          level: level === 0 ? -1 : level,
-          charging: (raw & 0x80) !== 0
-        };
-        result.push(cell);
-      }
+    for (const slot of slots) {
+      result.push({ idx: slot.idx, level: slot.level, charging: slot.charging });
     }
     return result;
   }

@@ -4,6 +4,7 @@ import { preferences } from '@kit.ArkData';
 import { appendAppLog } from '../common/AppLog';
 import { ConnectionArbiter } from '../common/ConnectionArbiter';
 import { WidgetBridge } from '../common/WidgetBridge';
+import { parseBleAdvName } from '../common/PureProto';
 
 /**
  * 水月雨（MOONDROP）耳机 试验客户端
@@ -113,6 +114,7 @@ export interface GaiaBattery {
 export interface GaiaLiveState {
   connected: boolean;
   deviceId: string;
+  deviceName: string;
   battery: GaiaBattery;
   lastUpdate: number;
 }
@@ -157,9 +159,14 @@ export class GaiaClient {
   private liveState: GaiaLiveState = {
     connected: false,
     deviceId: '',
+    deviceName: '',
     battery: { raw: '', left: -1, right: -1, caseVal: -1, single: -1 },
     lastUpdate: 0
   };
+  /** 连接方告知当前设备名（扫描结果/路由参数），用于主页卡片与桌面卡片标题 */
+  setDeviceName(name: string): void {
+    if (name !== '') { this.liveState.deviceName = name; }
+  }
   private liveCallback: ((state: GaiaLiveState) => void) | null = null;
   private liveTimer: number = -1;
   private liveRefreshing: boolean = false;
@@ -199,7 +206,10 @@ export class GaiaClient {
   /** 页面退出时只解绑 UI，绝不调用 disconnect，保证跨页面进出不重连 */
   detachPage(): void {
     this.liveCallback = null;
+    this.log = GaiaClient.NOOP_LOG;
   }
+
+  private static readonly NOOP_LOG: GaiaLog = { onLine: (_line: string): void => {} };
 
   /** 断链后启动退避自动重连（3s → 6s → 12s 上限） */
   private scheduleAutoReconnect(): void {
@@ -251,11 +261,12 @@ export class GaiaClient {
     }
     // 直接推送桌面卡片，不依赖主页定时器（应用退到桌面时仍能刷新）
     const b: GaiaBattery = this.liveState.battery;
+    const name: string = this.liveState.deviceName !== '' ? this.liveState.deviceName : 'MOONDROP PILL';
     WidgetBridge.pushLive(
       b.left >= 0 ? (b.left + '%') : '--',
       b.right >= 0 ? (b.right + '%') : '--',
       b.caseVal >= 0 ? (b.caseVal + '%') : '--',
-      this.connected ? 'MOONDROP PILL' : '未连接设备',
+      this.connected ? name : '未连接设备',
       this.connected ? 'moondrop' : '',
       this.connected
     );
@@ -296,14 +307,14 @@ export class GaiaClient {
       if (addr === '' || cur === addr) {
         AppStorage.setOrCreate('pillBleAddr', '');
       }
-    } catch (e) {}
+    } catch (e) { /* 有意忽略 */ }
     try {
       const store = AppStorage.get<preferences.Preferences>('kvStore');
       if (store !== null && store !== undefined) {
         store.putSync('pillBleAddr', '');
         store.flushSync();
       }
-    } catch (e) {}
+    } catch (e) { /* 有意忽略 */ }
     this.log.onLine('已清除失效的缓存 BLE 地址，请点「查找设备」重新扫描配对');
   }
 
@@ -355,9 +366,9 @@ export class GaiaClient {
       clearTimeout(this.scanTimerId);
       this.scanTimerId = -1;
     }
-    try { ble.stopBLEScan(); } catch (e) {}
+    try { ble.stopBLEScan(); } catch (e) { /* 有意忽略 */ }
     if (this.scanFindCallback !== null) {
-      try { ble.off('BLEDeviceFind', this.scanFindCallback); } catch (e) {}
+      try { ble.off('BLEDeviceFind', this.scanFindCallback); } catch (e) { /* 有意忽略 */ }
       this.scanFindCallback = null;
     }
   }
@@ -465,8 +476,8 @@ export class GaiaClient {
       const err: BusinessError = e as BusinessError;
       this.log.onLine('自动扫描失败: ' + err.message);
     } finally {
-      try { ble.stopBLEScan(); } catch (e) {}
-      try { ble.off('BLEDeviceFind', onFind); } catch (e) {}
+      try { ble.stopBLEScan(); } catch (e) { /* 有意忽略 */ }
+      try { ble.off('BLEDeviceFind', onFind); } catch (e) { /* 有意忽略 */ }
     }
     if (found === null) {
       this.log.onLine('自动扫描未发现名称含 ' + matchName + ' 的 BLE 设备');
@@ -478,22 +489,14 @@ export class GaiaClient {
     return target;
   }
 
-  /** 从广播 data 中解析设备名 */
+  /** 从广播 data 中解析设备名（AD 结构解析在 common/PureProto.parseBleAdvName） */
   private parseName(buf: ArrayBuffer): string {
-    const u8 = new Uint8Array(buf);
-    let i = 0;
-    while (i < u8.length) {
-      const len = u8[i];
-      if (len === 0) { break; }
-      const type = u8[i + 1];
-      if (type === 0x09 || type === 0x08) {
-        let s = '';
-        for (let j = i + 2; j < i + 1 + len; j++) { s += String.fromCharCode(u8[j]); }
-        return s;
-      }
-      i += len + 1;
+    const view: Uint8Array = new Uint8Array(buf);
+    const bytes: number[] = [];
+    for (let i: number = 0; i < view.length; i++) {
+      bytes.push(view[i]);
     }
-    return '';
+    return parseBleAdvName(bytes);
   }
 
   /** 全局 GATT 串行锁：页面与查找弹窗各有 GaiaClient 实例，必须跨实例互斥，否则并发建链互相挤掉 */
@@ -537,6 +540,9 @@ export class GaiaClient {
       return;
     }
     this.connecting = true;
+    // 用户主动发起的连接应当重新允许后续自动重连：
+    // disconnect() 置位的 suppressAutoReconnect 不能一直挂着，否则这次连失败后再也不会自动重连。
+    this.suppressAutoReconnect = false;
     let ok: boolean = false;
     let lastReason: string = '链路未建立';
     for (let round = 1; round <= 2 && !ok; round++) {
@@ -544,10 +550,10 @@ export class GaiaClient {
         this.log.onLine('=== 连接 BLE (第 ' + round + ' 次): ' + deviceId + ' ===');
         // 重试前清理上一轮 device 的订阅和连接，避免 RX 重复回调
         if (this.device !== null) {
-          try { this.device.off('BLECharacteristicChange'); } catch (e) {}
-          try { this.device.off('BLEConnectionStateChange'); } catch (e) {}
-          try { this.device.disconnect(); } catch (e) {}
-          try { this.device.close(); } catch (e) {}
+          try { this.device.off('BLECharacteristicChange'); } catch (e) { /* 有意忽略 */ }
+          try { this.device.off('BLEConnectionStateChange'); } catch (e) { /* 有意忽略 */ }
+          try { this.device.disconnect(); } catch (e) { /* 有意忽略 */ }
+          try { this.device.close(); } catch (e) { /* 有意忽略 */ }
           this.device = null;
         }
         this.connected = false;
@@ -585,13 +591,13 @@ export class GaiaClient {
         if (linkState === 3 || linkState === 0) {
           lastReason = 'GATT 连接被拒绝（状态 ' + linkState + '）';
           this.log.onLine('⚠ ' + lastReason + '，立即停止本轮服务发现与重试');
-          try { dev.disconnect(); dev.close(); } catch (e) {}
+          try { dev.disconnect(); dev.close(); } catch (e) { /* 有意忽略 */ }
           break;
         }
         if (linkState !== 2) {
           lastReason = '等待链路建立超时';
           this.log.onLine('⚠ ' + lastReason + '，停止本轮');
-          try { dev.disconnect(); dev.close(); } catch (e) {}
+          try { dev.disconnect(); dev.close(); } catch (e) { /* 有意忽略 */ }
           break;
         }
         await this.delay(250);
@@ -613,7 +619,7 @@ export class GaiaClient {
         }
         if (!discoveryOk) {
           lastReason = 'GATT 服务发现失败';
-          try { dev.disconnect(); dev.close(); } catch (e) {}
+          try { dev.disconnect(); dev.close(); } catch (e) { /* 有意忽略 */ }
           continue;
         }
 
@@ -624,7 +630,7 @@ export class GaiaClient {
         if (gaiaSvc === null) {
           lastReason = '未发现 GAIA 服务（可能不是水月雨 BLE 地址或设备已被占用）';
           this.log.onLine('⚠ ' + lastReason);
-          try { dev.disconnect(); dev.close(); } catch (e) {}
+          try { dev.disconnect(); dev.close(); } catch (e) { /* 有意忽略 */ }
           await this.delay(400);
           continue;
         }
@@ -641,14 +647,14 @@ export class GaiaClient {
               try {
                 await dev.setCharacteristicChangeIndication(ch, true);
                 this.log.onLine('✓ 订阅指示: ' + ch.characteristicUuid);
-              } catch (e2) {}
+              } catch (e2) { /* 有意忽略 */ }
             }
           }
         }
         if (this.cmdChar === null) {
           lastReason = '未发现 GAIA 写特征';
           this.log.onLine('⚠ ' + lastReason);
-          try { dev.disconnect(); dev.close(); } catch (e) {}
+          try { dev.disconnect(); dev.close(); } catch (e) { /* 有意忽略 */ }
           await this.delay(400);
           continue;
         }
@@ -668,13 +674,13 @@ export class GaiaClient {
             store.flushSync();
           }
           this.log.onLine('已保存 BLE 地址到本地: ' + deviceId);
-        } catch (e) {}
+        } catch (e) { /* 有意忽略 */ }
         ok = true;
       } catch (err) {
         const e: BusinessError = err as BusinessError;
         lastReason = e.message;
         this.log.onLine('连接失败: ' + e.message + ' (code=' + e.code + ')');
-        try { this.device?.disconnect(); this.device?.close(); } catch (e2) {}
+        try { this.device?.disconnect(); this.device?.close(); } catch (e2) { /* 有意忽略 */ }
         // 401 属于参数非法，重试不会再成功，立即停止重试
         if (e.code === 401) {
           this.log.onLine('参数无效，终止重试；请重新扫描获取真实蓝牙地址');
@@ -841,14 +847,20 @@ export class GaiaClient {
     const hex = bytes.map((b: number) => b.toString(16).padStart(2, '0').toUpperCase()).join(' ');
     this.log.onLine('TX: ' + hex);
     const key = (feature << 8) | cmd;
+    let done: boolean = false;
+    let timer: number = -1;
     const result = new Promise<number[]>((resolve) => {
-      let done = false;
-      const timer = setTimeout(() => {
-        if (!done) { this.waiters.delete(key); resolve([]); }
+      timer = setTimeout(() => {
+        if (done) { return; }
+        done = true;
+        this.waiters.delete(key);
+        resolve([]);
       }, timeoutMs);
       this.waiters.set(key, (p: number[]) => {
+        if (done) { return; }
         done = true;
         clearTimeout(timer);
+        this.waiters.delete(key);
         resolve(p);
       });
     });
@@ -862,6 +874,9 @@ export class GaiaClient {
       await this.device.writeCharacteristicValue(ch, ble.GattWriteType.WRITE);
     } catch (err) {
       this.log.onLine('写特征失败: ' + (err as BusinessError).message);
+      // 写失败必须同时停掉本帧定时器并标记完成：否则迟到的定时器会删掉同一 key 的后续等待者
+      done = true;
+      if (timer !== -1) { clearTimeout(timer); }
       this.waiters.delete(key);
       return [];
     }
@@ -903,7 +918,7 @@ export class GaiaClient {
     };
     try {
       await this.device.writeCharacteristicValue(ch, ble.GattWriteType.WRITE);
-    } catch (e) {}
+    } catch (e) { /* 有意忽略 */ }
     await new Promise<void>((r: () => void) => setTimeout(r, 600));
     return this.lastBatteryPayload;
   }
@@ -911,9 +926,14 @@ export class GaiaClient {
   /** 读电量 */
   async readBattery(): Promise<GaiaBattery> {
     // cmd 1 + payload [1,2,3] (左/右/盒)
-    await this.request(F_BATTERY, 0x01, [0x01, 0x02, 0x03]);
+    const p: number[] = await this.request(F_BATTERY, 0x01, [0x01, 0x02, 0x03]);
+    if (p.length >= 2) { this.lastBatteryPayload = p; }
     await new Promise<void>((r: () => void) => setTimeout(r, 400));
-    return this.parseBattery();
+    const b: GaiaBattery = this.parseBattery();
+    // 主动读取也同步应用级实时状态并推卡片：仅靠通知回调时，回包若走 request 通道不会刷新主页/桌面卡片
+    this.liveState.battery = b;
+    if (this.connected) { this.emitLive(); }
+    return b;
   }
 
   /** 解析最近一次电量 payload */
@@ -1108,15 +1128,16 @@ export class GaiaClient {
     this.stopScan();
     this.stopLiveMonitor();
     if (this.device !== null) {
-      try { this.device.off('BLECharacteristicChange'); } catch (e) {}
-      try { this.device.off('BLEConnectionStateChange'); } catch (e) {}
-      try { this.device.disconnect(); this.device.close(); } catch (e) {}
+      try { this.device.off('BLECharacteristicChange'); } catch (e) { /* 有意忽略 */ }
+      try { this.device.off('BLEConnectionStateChange'); } catch (e) { /* 有意忽略 */ }
+      try { this.device.disconnect(); this.device.close(); } catch (e) { /* 有意忽略 */ }
     }
     this.device = null;
     this.cmdChar = null;
     this.connected = false;
     this.liveState.connected = false;
     this.liveState.deviceId = '';
+    this.liveState.deviceName = '';
     this.emitLive();
     this.connecting = false;
     if (GaiaClient.activeClient === this) {

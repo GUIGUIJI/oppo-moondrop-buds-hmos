@@ -21,8 +21,8 @@ export async function pickProductImage(ctx: common.UIAbilityContext): Promise<st
       fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
     fileIo.copyFileSync(srcFile.fd, dstFile.fd);
   } finally {
-    if (srcFile !== null) { try { fileIo.closeSync(srcFile); } catch (e) {} }
-    if (dstFile !== null) { try { fileIo.closeSync(dstFile); } catch (e) {} }
+    if (srcFile !== null) { try { fileIo.closeSync(srcFile); } catch (e) { /* 有意忽略 */ } }
+    if (dstFile !== null) { try { fileIo.closeSync(dstFile); } catch (e) { /* 有意忽略 */ } }
   }
   return new fileUri.FileUri(dest).toString();
 }

@@ -1,7 +1,7 @@
 /**
- * 华为官方桌面服务卡片（2×4）：显示当前已连接设备电量
- * 按天气「多场景天气」服务卡片的设计语言：大圆角、分级字号、标题/数据/操作三段式；
- * 图标与设备名随当前连接设备动态切换（OPPO / 水月雨），点击卡片拉起应用自动连接并实时回推。
+ * 桌面服务卡片（2×4）：显示当前已连接设备电量
+ * 未连接态只留一条引导，不再摆三列空 "--"；
+ * 连接态每只耳机一个数字 + 细进度条，图标/设备名随当前品牌切换。
  */
 const storage: LocalStorage = new LocalStorage();
 storage.setOrCreate('left', '--');
@@ -25,68 +25,84 @@ struct BatteryCard {
   @LocalStorageProp('brand') brand: string = '';
   @LocalStorageProp('formId') formId: string = '';
 
+  /** 把 "85%" / "--" 归一成 0~100 的进度值 */
+  private level(v: string): number {
+    const n: number = parseInt(v, 10);
+    if (isNaN(n) || n < 0) {
+      return 0;
+    }
+    return n > 100 ? 100 : n;
+  }
+
+  @Builder
+  BatteryCell(value: string, label: string) {
+    Column() {
+      Text(value)
+        .fontSize(26).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+        .height(32).maxLines(1)
+      Progress({ value: this.level(value), total: 100, type: ProgressType.Linear })
+        .width(40).height(4)
+        .color('#6EC1FF')
+        .backgroundColor('#26FFFFFF')
+        .margin({ top: 2 })
+      Text(label)
+        .fontSize(11).fontColor('#A9B7CA').margin({ top: 4 })
+    }.layoutWeight(1).alignItems(HorizontalAlign.Center)
+  }
+
   build() {
     Column() {
-      // 标题区：随已连接设备切换品牌图标
-      Row({ space: 6 }) {
-        if (this.brand === 'oppo') {
+      // 标题区：已连接显示品牌图标 + 设备名，未连接显示应用图标 + 固定标题
+      Row({ space: 8 }) {
+        if (this.connected === 'true' && this.brand === 'oppo') {
           Image($r('app.media.enco_product'))
-            .width(22).height(22).objectFit(ImageFit.Contain)
-        } else if (this.brand === 'moondrop') {
+            .width(24).height(24).objectFit(ImageFit.Contain)
+        } else if (this.connected === 'true' && this.brand === 'moondrop') {
           Image($r('app.media.moondrop_product'))
-            .width(22).height(22).objectFit(ImageFit.Contain)
+            .width(24).height(24).objectFit(ImageFit.Contain)
         } else {
-          Image($r('app.media.layered_image'))
-            .width(22).height(22).objectFit(ImageFit.Contain)
+          Image($r('app.media.startIcon'))
+            .width(22).height(22).objectFit(ImageFit.Cover).borderRadius(6)
         }
-        Text('设备电量').fontSize(12).fontWeight(FontWeight.Medium)
-          .fontColor('#E6EDF8')
-        Blank()
-        Row({ space: 4 }) {
-          Circle().width(5).height(5)
-            .fill(this.connected === 'true' ? '#4CD964' : '#93A2B8')
-          Text(this.statusText).fontSize(10).fontColor('#D2DCEC')
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-      }.width('100%')
-
-      // 数据区：左耳 / 右耳 / 充电仓
-      Row() {
-        Column() {
-          Text(this.left).fontSize(28).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
-            .height(36).maxLines(1)
-          Text('左耳').fontSize(11).fontColor('#C6D3E6').margin({ top: 2 })
-        }.layoutWeight(1).alignItems(HorizontalAlign.Center)
-        Column().width(1).height(46).backgroundColor('#3DFFFFFF')
-        Column() {
-          Text(this.right).fontSize(28).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
-            .height(36).maxLines(1)
-          Text('右耳').fontSize(11).fontColor('#C6D3E6').margin({ top: 2 })
-        }.layoutWeight(1).alignItems(HorizontalAlign.Center)
-        Column().width(1).height(46).backgroundColor('#3DFFFFFF')
-        Column() {
-          Text(this.caseVal).fontSize(28).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
-            .height(36).maxLines(1)
-          Text('充电仓').fontSize(11).fontColor('#C6D3E6').margin({ top: 2 })
-        }.layoutWeight(1).alignItems(HorizontalAlign.Center)
-      }.width('100%').margin({ top: 10, bottom: 10 })
-
-      // 操作区：当前已连接设备名 + 点击指引
-      Row() {
-        Text(this.deviceName).fontSize(10).fontColor('#C6D3E6')
+        Text(this.connected === 'true' ? this.deviceName : '设备电量')
+          .fontSize(15).fontWeight(FontWeight.Medium).fontColor('#F2F6FC')
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
-        Text(this.connected === 'true' ? '实时刷新中' : '点击连接 ›')
-          .fontSize(10).fontColor('#8AB4FF')
-      }.width('100%')
+        Circle().width(6).height(6)
+          .fill(this.connected === 'true' ? '#4CD964' : '#8C9BB0')
+        Text(this.connected === 'true' ? '已连接' : '未连接')
+          .fontSize(11).fontColor(this.connected === 'true' ? '#7BE08E' : '#A9B7CA')
+      }.width('100%').alignItems(VerticalAlign.Center)
+
+      if (this.connected === 'true') {
+        // 已连接：左耳 / 右耳 / 充电仓，数字 + 进度条
+        Row() {
+          this.BatteryCell(this.left, '左耳')
+          Column().width(1).height(40).backgroundColor('#26FFFFFF')
+          this.BatteryCell(this.right, '右耳')
+          Column().width(1).height(40).backgroundColor('#26FFFFFF')
+          this.BatteryCell(this.caseVal, '充电仓')
+        }
+        .width('100%').layoutWeight(1).alignItems(VerticalAlign.Center)
+      } else {
+        // 未连接：一条引导即可，三列空电量只会让卡片更空
+        Column() {
+          Text('耳机未连接')
+            .fontSize(15).fontWeight(FontWeight.Medium).fontColor('#F2F6FC')
+          Text('点击卡片打开应用连接耳机')
+            .fontSize(11).fontColor('#A9B7CA').margin({ top: 4 })
+        }
+        .width('100%').layoutWeight(1)
+        .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+      }
     }
     .width('100%').height('100%')
     .padding(14)
-    // 不设内容圆角：由桌面系统卡片容器按自身圆角裁剪， opaque 背景铺满，避免白色底板从四角/底边透出
-    .backgroundColor('#2C374A')
+    // 不设内容圆角：由桌面系统卡片容器裁剪；渐变色标 0→1 才有效，之前两个色标都写 1 退化成纯色
+    .backgroundColor('#1F2837')
     .linearGradient({
       angle: 135,
-      colors: [['#45536B', 1], ['#2C374A', 1]]
+      colors: [['#3B4B66', 0], ['#1E2736', 1]]
     })
     .onClick(() => {
       postCardAction(this, {

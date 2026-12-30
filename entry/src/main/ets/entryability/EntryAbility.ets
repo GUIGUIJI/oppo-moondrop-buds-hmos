@@ -64,7 +64,7 @@ export default class EntryAbility extends UIAbility {
         }
         WidgetBridge.markWidgetLaunch();
       }
-    } catch (e) {}
+    } catch (e) { /* 有意忽略 */ }
   }
 
   onDestroy(): void {
@@ -94,7 +94,7 @@ export default class EntryAbility extends UIAbility {
             this.syncAvoidArea(win);
           }
         });
-      } catch (e) {}
+      } catch (e) { /* 有意忽略 */ }
       hilog.info(DOMAIN, TAG, 'Content loaded');
     });
   }
@@ -114,7 +114,7 @@ export default class EntryAbility extends UIAbility {
         statusBarContentColor: topDarkIcons ? '#FFFFFF' : '#000000',
         navigationBarContentColor: bottomDarkIcons ? '#FFFFFF' : '#000000'
       });
-    } catch (e) {}
+    } catch (e) { /* 有意忽略 */ }
   }
 
   /** 把状态栏/底部手势条实际高度写入全局 Storage，供页面精确避让；变化时同步系统栏 */
@@ -127,7 +127,7 @@ export default class EntryAbility extends UIAbility {
       AppStorage.setOrCreate('status_bar_h', topVp > 0 ? topVp : 36);
       AppStorage.setOrCreate('bottom_bar_h', bottomVp > 0 ? bottomVp : 16);
       this.applyWindowBars(win);
-    } catch (e) {}
+    } catch (e) { /* 有意忽略 */ }
   }
 
   onWindowStageDestroy(): void {

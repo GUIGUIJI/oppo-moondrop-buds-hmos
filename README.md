@@ -19,7 +19,8 @@ HarmonyOS（API 26）蓝牙耳机管理应用，面向 **OPPO Enco** 系列（En
 - **OPPO / 一加 / realme / DIZO（OPOv1 over SPP）**：降噪四档与通透、Enco Master 调音、游戏模式、实时同步推送、设备信息与固件读取、佩戴检测/耳机操控/双设备协议探测。
 - **水月雨 GAIA over BLE**：增益档位、调音预设、提示音、双设备连接与超时、ANC、编解码开关（LC3/LDAC/LHDC）、空间音频与头部追踪、指示灯、动态低音、声道反转、佩戴检测、设备信息与关机。
 - **功能开关**：所有可控能力按设备独立开关并持久化，功能入口不因连接失败而隐藏。
-- **个性化**：深浅色主题、自定义壁纸、四档光感玻璃效果、自定义产品图。
+- **桌面服务卡片**：4 种规格（2×4 / 2×2 不透明、2×4 / 2×2 光感），显示当前已连接设备与实时电量
+- **个性化**：深浅色主题、自定义壁纸、官方最高通透档沉浸光感、自定义产品图、重构后的关于页。
 
 ## 构建
 
@@ -37,12 +38,21 @@ hvigorw --no-daemon --mode module -p product=default -p module=entry@default ass
 
 | 版本 | 类型 | 签名 | 下载 |
 | :--- | :--- | :--- | :--- |
-| v1.0.0（versionCode 1000451） | HAP（HarmonyOS API 26） | 未签名，自用覆盖安装 | [Releases](https://github.com/GUIGUIJI/oppo-moondrop-buds-hmos/releases/tag/v1.0.0) |
+| v1.0.0 质量整改版（versionCode 1000451） | HAP（HarmonyOS API 26） | 未签名，自用覆盖安装 | [Releases](https://github.com/GUIGUIJI/oppo-moondrop-buds-hmos/releases/tag/v1.0.0) |
 
 > 将上方链接替换为 Release 实际地址即可；如需补充网盘链接，可在下面追加：
 > - 备用下载：`<在此粘贴网盘链接>`
 >
 > 安装方式：下载 `.hap` 后通过 DevEco Studio 或 `hdc install` 安装到真机；未签名包无法直接上架应用市场，仅自用覆盖安装。
+
+## 更新日志
+
+### v1.0.0（质量整改版，versionCode 1000451）
+- **连接稳定性**：`EncoSppClient.connect` 加 5 秒超时与迟到 socket 回收；OPPO 侧统一 `withSession()` 会话借用，长连接复用、用完即关；`OppoSession` 切帧抽为纯函数并加 8KB 缓冲上限，避免粘包/畸形帧堵死；`GaiaClient` 写特征失败清理 waiter 与定时器。
+- **桌面卡片**：重做 2×4 电量卡（修渐变、未连接态引导、电量进度条），新增 2×2 与光感版本共 4 种；`WidgetBridge` 持久化电量快照与宿主反色，推送串行补推防旧数据覆盖；卡片设备名显示真实已连接设备。
+- **沉浸光感与可读性**：全应用固定官方 `THIN` 通透档并取消档位切换；三页顶部随滚动渐变遮罩，禁用态/连接态语义色统一，小字号提到 12sp。
+- **按型号推断默认能力**：`oppoModelTraits` 按 Enco X / Air4 Pro / Air / Free 等系列给默认开关，入口始终保留、用户选择持久化；关于页重构为 3 张卡片。
+- **结构与测试**：`build()` 拆为 `@Builder` 块，抽 `PureProto.ets` 纯函数，新增 `GlassCard` 组件与 `tools/selftest.mjs`（28 项协议/能力回归测试全通过），详见 [FIXES.md](FIXES.md)。
 
 ## 已知限制
 

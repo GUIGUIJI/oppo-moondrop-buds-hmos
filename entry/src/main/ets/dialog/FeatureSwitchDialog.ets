@@ -33,7 +33,7 @@ export struct FeatureSwitchDialog {
               Column() {
                 Text(item.label).fontSize(15).fontColor($r('app.color.text_primary')).width('100%')
                 Text(item.confirmed === true ? '协议探测已确认，可按需关闭'
-                  : '连接后自动识别，可按需关闭').fontSize(10)
+                  : '连接后自动识别，可按需关闭').fontSize(12)
                   .fontColor($r('app.color.text_secondary')).width('100%').margin({ top: 2 })
               }
               .layoutWeight(1).alignItems(HorizontalAlign.Start)
