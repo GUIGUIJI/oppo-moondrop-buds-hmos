@@ -38,6 +38,7 @@ hvigorw --no-daemon --mode module -p product=default -p module=entry@default ass
 
 | 版本 | 类型 | 签名 | 下载 |
 | :--- | :--- | :--- | :--- |
+| v1.0.2（versionCode 1000453） | HAP（HarmonyOS API 26） | 未签名，自用覆盖安装 | [Releases](https://github.com/GUIGUIJI/oppo-moondrop-buds-hmos/releases/tag/v1.0.2) |
 | v1.0.0 质量整改版（versionCode 1000451） | HAP（HarmonyOS API 26） | 未签名，自用覆盖安装 | [Releases](https://github.com/GUIGUIJI/oppo-moondrop-buds-hmos/releases/tag/v1.0.0) |
 
 > 将上方链接替换为 Release 实际地址即可；如需补充网盘链接，可在下面追加：
@@ -46,6 +47,9 @@ hvigorw --no-daemon --mode module -p product=default -p module=entry@default ass
 > 安装方式：下载 `.hap` 后通过 DevEco Studio 或 `hdc install` 安装到真机；未签名包无法直接上架应用市场，仅自用覆盖安装。
 
 ## 更新日志
+
+### v1.0.2（versionCode 1000453）
+包含 v1.0.0 质量整改版全部改动，并统一版本号为 1.0.2；编译与 28 项回归自测通过。
 
 ### v1.0.0（质量整改版，versionCode 1000451）
 - **连接稳定性**：`EncoSppClient.connect` 加 5 秒超时与迟到 socket 回收；OPPO 侧统一 `withSession()` 会话借用，长连接复用、用完即关；`OppoSession` 切帧抽为纯函数并加 8KB 缓冲上限，避免粘包/畸形帧堵死；`GaiaClient` 写特征失败清理 waiter 与定时器。

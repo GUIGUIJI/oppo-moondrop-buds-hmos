@@ -1,7 +1,7 @@
 {
   "modelVersion": "5.0.0",
   "name": "enco-battery",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "Third-party Bluetooth earbud manager for OPPO and MOONDROP (battery, ANC, EQ)",
   "dependencies": {},
   "devDependencies": {}
